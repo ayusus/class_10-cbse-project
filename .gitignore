@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Build outputs
+dist/
+backend/dist/
+
+# Embedded PGlite runtime database files (never commit binary DB files)
+.pglite-data/
+*.sqlite
+*.db
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+coverage/

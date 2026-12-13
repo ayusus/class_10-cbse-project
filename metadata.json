@@ -1,0 +1,8 @@
+{
+  "name": "Class 10 Board Prep",
+  "description": "Calm, high-readability CBSE Class 10 board exam workspace with adaptive PYQ quizzes, 3-hour board simulator, syllabus tracker, quick-reference vault, and CBSE-aligned AI study tutor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

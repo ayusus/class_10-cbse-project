@@ -1,0 +1,1097 @@
+{
+  "subjects": [
+    {
+      "id": "math",
+      "name": "Mathematics",
+      "code": "041 / 241",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "Number Systems",
+          "marks": 6,
+          "chapters": [
+            {
+              "id": "m-1",
+              "name": "1. Real Numbers",
+              "highYield": true,
+              "deletedNote": "Euclid's Division Lemma & decimal expansions removed"
+            }
+          ]
+        },
+        {
+          "unit": "Algebra",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "m-2",
+              "name": "2. Polynomials",
+              "highYield": false,
+              "deletedNote": "Division algorithm for polynomials removed"
+            },
+            {
+              "id": "m-3",
+              "name": "3. Pair of Linear Equations in Two Variables",
+              "highYield": true,
+              "deletedNote": "Cross-multiplication method removed"
+            },
+            {
+              "id": "m-4",
+              "name": "4. Quadratic Equations",
+              "highYield": true,
+              "deletedNote": "Completing the square method removed"
+            },
+            {
+              "id": "m-5",
+              "name": "5. Arithmetic Progressions",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Coordinate Geometry",
+          "marks": 6,
+          "chapters": [
+            {
+              "id": "m-7",
+              "name": "7. Coordinate Geometry",
+              "highYield": false,
+              "deletedNote": "Area of a triangle formula removed"
+            }
+          ]
+        },
+        {
+          "unit": "Geometry",
+          "marks": 15,
+          "chapters": [
+            {
+              "id": "m-6",
+              "name": "6. Triangles",
+              "highYield": true,
+              "deletedNote": "Areas of similar triangles & Pythagoras proof removed"
+            },
+            {
+              "id": "m-10",
+              "name": "10. Circles",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Trigonometry",
+          "marks": 12,
+          "chapters": [
+            {
+              "id": "m-8",
+              "name": "8. Introduction to Trigonometry",
+              "highYield": true,
+              "deletedNote": "Complementary angles (90°−θ) removed"
+            },
+            {
+              "id": "m-9",
+              "name": "9. Some Applications of Trigonometry",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Mensuration",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "m-11",
+              "name": "11. Areas Related to Circles",
+              "highYield": false
+            },
+            {
+              "id": "m-12",
+              "name": "12. Surface Areas and Volumes",
+              "highYield": true,
+              "deletedNote": "Frustum of a cone removed"
+            }
+          ]
+        },
+        {
+          "unit": "Statistics & Probability",
+          "marks": 11,
+          "chapters": [
+            {
+              "id": "m-13",
+              "name": "13. Statistics",
+              "highYield": true,
+              "deletedNote": "Ogive / cumulative frequency graph removed"
+            },
+            {
+              "id": "m-14",
+              "name": "14. Probability",
+              "highYield": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "science",
+      "name": "Science",
+      "code": "086",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "Chemical Substances — Nature & Behaviour",
+          "marks": 25,
+          "chapters": [
+            {
+              "id": "s-1",
+              "name": "1. Chemical Reactions and Equations",
+              "highYield": true
+            },
+            {
+              "id": "s-2",
+              "name": "2. Acids, Bases and Salts",
+              "highYield": true
+            },
+            {
+              "id": "s-3",
+              "name": "3. Metals and Non-metals",
+              "highYield": true
+            },
+            {
+              "id": "s-4",
+              "name": "4. Carbon and its Compounds",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "World of Living",
+          "marks": 25,
+          "chapters": [
+            {
+              "id": "s-5",
+              "name": "5. Life Processes",
+              "highYield": true
+            },
+            {
+              "id": "s-6",
+              "name": "6. Control and Coordination",
+              "highYield": false
+            },
+            {
+              "id": "s-7",
+              "name": "7. How do Organisms Reproduce?",
+              "highYield": true
+            },
+            {
+              "id": "s-8",
+              "name": "8. Heredity",
+              "highYield": true,
+              "deletedNote": "Evolution section removed"
+            }
+          ]
+        },
+        {
+          "unit": "Natural Phenomena",
+          "marks": 12,
+          "chapters": [
+            {
+              "id": "s-9",
+              "name": "9. Light — Reflection and Refraction",
+              "highYield": true
+            },
+            {
+              "id": "s-10",
+              "name": "10. The Human Eye and the Colourful World",
+              "highYield": false,
+              "deletedNote": "Colour of sun at sunrise/sunset removed"
+            }
+          ]
+        },
+        {
+          "unit": "Effects of Current",
+          "marks": 13,
+          "chapters": [
+            {
+              "id": "s-11",
+              "name": "11. Electricity",
+              "highYield": true
+            },
+            {
+              "id": "s-12",
+              "name": "12. Magnetic Effects of Electric Current",
+              "highYield": false,
+              "deletedNote": "Electric Motor, EMI & Electric Generator removed"
+            }
+          ]
+        },
+        {
+          "unit": "Natural Resources",
+          "marks": 5,
+          "chapters": [
+            {
+              "id": "s-13",
+              "name": "13. Our Environment",
+              "highYield": false,
+              "deletedNote": "Sources of Energy & Sustainable Management removed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sst",
+      "name": "Social Science",
+      "code": "087",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "History: India & Contemporary World — II",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "h-1",
+              "name": "1. The Rise of Nationalism in Europe",
+              "highYield": true
+            },
+            {
+              "id": "h-2",
+              "name": "2. Nationalism in India (+ Map Work)",
+              "highYield": true
+            },
+            {
+              "id": "h-3",
+              "name": "3. The Making of a Global World (Subtopics 1–1.3)",
+              "highYield": false,
+              "deletedNote": "Subtopics 2–4.4 for Interdisciplinary Project only"
+            },
+            {
+              "id": "h-4",
+              "name": "4. The Age of Industrialisation (Periodic Assessment Only)",
+              "highYield": false
+            },
+            {
+              "id": "h-5",
+              "name": "5. Print Culture and the Modern World",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Geography: Contemporary India — II",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "g-1",
+              "name": "1. Resources and Development",
+              "highYield": false
+            },
+            {
+              "id": "g-2",
+              "name": "2. Forest and Wildlife Resources",
+              "highYield": false
+            },
+            {
+              "id": "g-3",
+              "name": "3. Water Resources (+ Map Work)",
+              "highYield": false
+            },
+            {
+              "id": "g-4",
+              "name": "4. Agriculture (+ Map Work)",
+              "highYield": true
+            },
+            {
+              "id": "g-5",
+              "name": "5. Minerals and Energy Resources (+ Map Work)",
+              "highYield": true
+            },
+            {
+              "id": "g-6",
+              "name": "6. Manufacturing Industries (+ Map Work)",
+              "highYield": true
+            },
+            {
+              "id": "g-7",
+              "name": "7. Lifelines of National Economy (Map Work Only in Boards)",
+              "highYield": false
+            }
+          ]
+        },
+        {
+          "unit": "Political Science: Democratic Politics — II",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "p-1",
+              "name": "1. Power Sharing",
+              "highYield": true
+            },
+            {
+              "id": "p-2",
+              "name": "2. Federalism",
+              "highYield": true
+            },
+            {
+              "id": "p-3",
+              "name": "3. Gender, Religion and Caste",
+              "highYield": false
+            },
+            {
+              "id": "p-4",
+              "name": "4. Political Parties",
+              "highYield": true
+            },
+            {
+              "id": "p-5",
+              "name": "5. Outcomes of Democracy",
+              "highYield": false
+            }
+          ]
+        },
+        {
+          "unit": "Economics: Understanding Economic Development",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "e-1",
+              "name": "1. Development",
+              "highYield": false
+            },
+            {
+              "id": "e-2",
+              "name": "2. Sectors of the Indian Economy",
+              "highYield": true
+            },
+            {
+              "id": "e-3",
+              "name": "3. Money and Credit",
+              "highYield": true
+            },
+            {
+              "id": "e-4",
+              "name": "4. Globalisation and the Indian Economy (Selected Subtopics)",
+              "highYield": false,
+              "deletedNote": "Ch. 5 Consumer Rights for Project Work only"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "english",
+      "name": "English Language & Literature",
+      "code": "184",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "Section A: Unseen Comprehension (Reading)",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "en-r1",
+              "name": "Discursive & Case-Based Factual Unseen Passages",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section B: Grammar",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "en-g1",
+              "name": "Tenses, Modals, Subject-Verb Concord, Determiners & Reported Speech",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section B: Writing Skills",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "en-w1",
+              "name": "Formal Letter & Analytical Paragraph Writing",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — First Flight (Prose)",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "ff-1",
+              "name": "1. A Letter to God",
+              "highYield": true
+            },
+            {
+              "id": "ff-2",
+              "name": "2. Nelson Mandela: Long Walk to Freedom",
+              "highYield": true
+            },
+            {
+              "id": "ff-3",
+              "name": "3. Two Stories about Flying (His First Flight & Black Aeroplane)",
+              "highYield": false
+            },
+            {
+              "id": "ff-4",
+              "name": "4. From the Diary of Anne Frank",
+              "highYield": true
+            },
+            {
+              "id": "ff-5",
+              "name": "5. Glimpses of India (Baker from Goa, Coorg, Tea from Assam)",
+              "highYield": true
+            },
+            {
+              "id": "ff-6",
+              "name": "6. Mijbil the Otter",
+              "highYield": false
+            },
+            {
+              "id": "ff-7",
+              "name": "7. Madam Rides the Bus",
+              "highYield": true
+            },
+            {
+              "id": "ff-8",
+              "name": "8. The Sermon at Benares",
+              "highYield": false
+            },
+            {
+              "id": "ff-9",
+              "name": "9. The Proposal",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — First Flight (Poems)",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "fp-1",
+              "name": "Poem 1: Dust of Snow",
+              "highYield": false
+            },
+            {
+              "id": "fp-2",
+              "name": "Poem 2: Fire and Ice",
+              "highYield": true
+            },
+            {
+              "id": "fp-3",
+              "name": "Poem 3: A Tiger in the Zoo",
+              "highYield": true
+            },
+            {
+              "id": "fp-4",
+              "name": "Poem 4: How to Tell Wild Animals",
+              "highYield": false
+            },
+            {
+              "id": "fp-5",
+              "name": "Poem 5: The Ball Poem",
+              "highYield": true
+            },
+            {
+              "id": "fp-6",
+              "name": "Poem 6: Amanda!",
+              "highYield": true
+            },
+            {
+              "id": "fp-7",
+              "name": "Poem 7: The Trees",
+              "highYield": false
+            },
+            {
+              "id": "fp-8",
+              "name": "Poem 8: Fog",
+              "highYield": false
+            },
+            {
+              "id": "fp-9",
+              "name": "Poem 9: The Tale of Custard the Dragon",
+              "highYield": true
+            },
+            {
+              "id": "fp-10",
+              "name": "Poem 10: For Anne Gregory",
+              "highYield": false
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — Footprints Without Feet",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "fwf-1",
+              "name": "1. A Triumph of Surgery",
+              "highYield": true
+            },
+            {
+              "id": "fwf-2",
+              "name": "2. The Thief's Story",
+              "highYield": true
+            },
+            {
+              "id": "fwf-3",
+              "name": "3. The Midnight Visitor",
+              "highYield": false
+            },
+            {
+              "id": "fwf-4",
+              "name": "4. A Question of Trust",
+              "highYield": false
+            },
+            {
+              "id": "fwf-5",
+              "name": "5. Footprints without Feet",
+              "highYield": true
+            },
+            {
+              "id": "fwf-6",
+              "name": "6. The Making of a Scientist",
+              "highYield": true
+            },
+            {
+              "id": "fwf-7",
+              "name": "7. The Necklace",
+              "highYield": true
+            },
+            {
+              "id": "fwf-8",
+              "name": "8. Bholi",
+              "highYield": true
+            },
+            {
+              "id": "fwf-9",
+              "name": "9. The Book That Saved the Earth",
+              "highYield": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "french",
+      "name": "French",
+      "code": "018",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "Section A: Unseen Comprehension (Compréhension écrite)",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "fr-r1",
+              "name": "Unseen Prose Passage (Factual/Descriptive)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section B: Writing (Expression écrite)",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "fr-w1",
+              "name": "Informal Letter (80 words, based on Lessons 2–8 & 10)",
+              "highYield": true
+            },
+            {
+              "id": "fr-w2",
+              "name": "Short Compositions: Message, Dialogue Re-ordering, Cloze Text",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Grammar (Grammaire)",
+          "marks": 30,
+          "chapters": [
+            {
+              "id": "fr-g1",
+              "name": "Verbs & Tenses (Présent, Passé Composé, Imparfait, Plus-que-parfait, Futur Simple/Antérieur, Conditionnel, Subjonctif)",
+              "highYield": true
+            },
+            {
+              "id": "fr-g2",
+              "name": "Pronoms Personnels (COD, COI, y, en, tonique) & Pronoms Relatifs (simples et composés)",
+              "highYield": true
+            },
+            {
+              "id": "fr-g3",
+              "name": "Possessifs & Démonstratifs, Négatifs, Trouvez la question, Discours Direct/Indirect",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section D: Literature — Culture & Civilisation (Entre Jeunes II)",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "fr-c2",
+              "name": "Leçon 2: Après le bac",
+              "highYield": true
+            },
+            {
+              "id": "fr-c3",
+              "name": "Leçon 3: Chercher du travail",
+              "highYield": true
+            },
+            {
+              "id": "fr-c4",
+              "name": "Leçon 4: Le plaisir de lire",
+              "highYield": false
+            },
+            {
+              "id": "fr-c5",
+              "name": "Leçon 5: Les médias",
+              "highYield": false
+            },
+            {
+              "id": "fr-c6",
+              "name": "Leçon 6: Chacun ses goûts",
+              "highYield": false
+            },
+            {
+              "id": "fr-c7",
+              "name": "Leçon 7: En pleine forme",
+              "highYield": true
+            },
+            {
+              "id": "fr-c8",
+              "name": "Leçon 8: L'environnement",
+              "highYield": true
+            },
+            {
+              "id": "fr-c10",
+              "name": "Leçon 10: Vive la République !",
+              "highYield": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hindi-a",
+      "name": "Hindi Course A",
+      "code": "002",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "Section A: Unseen Comprehension (अपठित बोध)",
+          "marks": 14,
+          "chapters": [
+            {
+              "id": "ha-r1",
+              "name": "अपठित गद्यांश (Unseen Prose Passage)",
+              "highYield": true
+            },
+            {
+              "id": "ha-r2",
+              "name": "अपठित काव्यांश (Unseen Poetry Passage)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section B: Grammar (व्यावहारिक व्याकरण)",
+          "marks": 16,
+          "chapters": [
+            {
+              "id": "ha-g1",
+              "name": "रचना के आधार पर वाक्य भेद",
+              "highYield": true
+            },
+            {
+              "id": "ha-g2",
+              "name": "वाच्य (कर्तृवाच्य, कर्मवाच्य, भाववाच्य)",
+              "highYield": true
+            },
+            {
+              "id": "ha-g3",
+              "name": "पद परिचय",
+              "highYield": true
+            },
+            {
+              "id": "ha-g4",
+              "name": "अलंकार (श्लेष, उत्प्रेक्षा, अतिशयोक्ति, मानवीकरण)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — क्षितिज भाग-2 (गद्य खंड)",
+          "marks": 12,
+          "chapters": [
+            {
+              "id": "ha-gd1",
+              "name": "1. नेताजी का चश्मा (स्वयं प्रकाश)",
+              "highYield": true
+            },
+            {
+              "id": "ha-gd2",
+              "name": "2. बालगोबिन भगत (रामवृक्ष बेनीपुरी)",
+              "highYield": true
+            },
+            {
+              "id": "ha-gd3",
+              "name": "3. लखनवी अंदाज़ (यशपाल)",
+              "highYield": true
+            },
+            {
+              "id": "ha-gd4",
+              "name": "4. एक कहानी यह भी (मन्नू भंडारी)",
+              "highYield": true
+            },
+            {
+              "id": "ha-gd5",
+              "name": "5. नौबतखाने में इबादत (यतींद्र मिश्र)",
+              "highYield": false
+            },
+            {
+              "id": "ha-gd6",
+              "name": "6. संस्कृति (भदंत आनंद कौसल्यायन)",
+              "highYield": false
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — क्षितिज भाग-2 (काव्य खंड)",
+          "marks": 12,
+          "chapters": [
+            {
+              "id": "ha-kv1",
+              "name": "1. सूरदास के पद",
+              "highYield": true
+            },
+            {
+              "id": "ha-kv2",
+              "name": "2. राम-लक्ष्मण-परशुराम संवाद (तुलसीदास)",
+              "highYield": true
+            },
+            {
+              "id": "ha-kv3",
+              "name": "3. आत्मकथ्य (जयशंकर प्रसाद)",
+              "highYield": false
+            },
+            {
+              "id": "ha-kv4",
+              "name": "4. उत्साह और अट नहीं रही है (निराला)",
+              "highYield": true
+            },
+            {
+              "id": "ha-kv5",
+              "name": "5. यह दंतुरित मुसकान और फसल (नागार्जुन)",
+              "highYield": false
+            },
+            {
+              "id": "ha-kv6",
+              "name": "6. संगतकार (मंगलेश डबराल)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — कृतिका भाग-2 (पूरक पुस्तक)",
+          "marks": 6,
+          "chapters": [
+            {
+              "id": "ha-kr1",
+              "name": "1. माता का अँचल (शिवपूजन सहाय)",
+              "highYield": true
+            },
+            {
+              "id": "ha-kr2",
+              "name": "2. साना-साना हाथ जोड़ि (मधु कांकरिया)",
+              "highYield": true
+            },
+            {
+              "id": "ha-kr3",
+              "name": "3. मैं क्यों लिखता हूँ? (अज्ञेय)",
+              "highYield": false
+            }
+          ]
+        },
+        {
+          "unit": "Section D: Writing (रचनात्मक लेखन)",
+          "marks": 20,
+          "chapters": [
+            {
+              "id": "ha-w1",
+              "name": "अनुच्छेद, औपचारिक/अनौपचारिक पत्र, स्ववृत्त/ई-मेल, विज्ञापन/संदेश लेखन",
+              "highYield": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hindi-b",
+      "name": "Hindi Course B",
+      "code": "085",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "Section A: Unseen Comprehension (अपठित बोध)",
+          "marks": 14,
+          "chapters": [
+            {
+              "id": "hb-r1",
+              "name": "Apatith Gadyansh (14M)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section B: Grammar (व्यावहारिक व्याकरण)",
+          "marks": 16,
+          "chapters": [
+            {
+              "id": "hb-v1",
+              "name": "Vyakaran: Padbandh, Vakya Bhed, Samas, Muhavare (16M)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section D: Writing (रचनात्मक लेखन)",
+          "marks": 18,
+          "chapters": [
+            {
+              "id": "hb-w1",
+              "name": "Lekhan: Anuchhed, Aupcharik Patra, Soochna, Vigyapan, Laghukatha/Email (18M)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — Sparsh Bhag 2 (Gadya Khand)",
+          "marks": 11,
+          "chapters": [
+            {
+              "id": "sg-1",
+              "name": "1. Bade Bhai Sahab (बड़े भाई साहब)",
+              "highYield": true
+            },
+            {
+              "id": "sg-2",
+              "name": "2. Diary Ka Ek Panna (डायरी का एक पन्ना)",
+              "highYield": false
+            },
+            {
+              "id": "sg-3",
+              "name": "3. Tantara-Vamiro Katha (तताँरा-वामीरो कथा)",
+              "highYield": true
+            },
+            {
+              "id": "sg-4",
+              "name": "4. Teesri Kasam Ke Shilpkar Shailendra (तीसरी कसम के शिल्पकार शैलेंद्र)",
+              "highYield": false
+            },
+            {
+              "id": "sg-5",
+              "name": "5. Ab Kahan Doosre Ke Dukh Se Dukhi Hone Wale (अब कहाँ दूसरे के दुख से दुखी होने वाले)",
+              "highYield": true
+            },
+            {
+              "id": "sg-6",
+              "name": "6. Patjhad Mein Tooti Pattiyan (पतझर में टूटी पत्तियाँ)",
+              "highYield": true
+            },
+            {
+              "id": "sg-7",
+              "name": "7. Kartoos (कारतूस)",
+              "highYield": false
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — Sparsh Bhag 2 (Kavya Khand)",
+          "marks": 11,
+          "chapters": [
+            {
+              "id": "sk-1",
+              "name": "1. Kabir — Saakhi (साखी)",
+              "highYield": true
+            },
+            {
+              "id": "sk-2",
+              "name": "2. Meera — Pad (पद)",
+              "highYield": true
+            },
+            {
+              "id": "sk-3",
+              "name": "3. Maithilisharan Gupt — Manushyata (मनुष्यता)",
+              "highYield": true
+            },
+            {
+              "id": "sk-4",
+              "name": "4. Sumitranandan Pant — Parvat Pradesh Mein Pavas (पर्वत प्रदेश में पावस)",
+              "highYield": false
+            },
+            {
+              "id": "sk-5",
+              "name": "5. Viren Dangwal — Top (तोप)",
+              "highYield": false
+            },
+            {
+              "id": "sk-6",
+              "name": "6. Kaifi Azmi — Kar Chale Hum Fida (कर चले हम फ़िदा)",
+              "highYield": true
+            },
+            {
+              "id": "sk-7",
+              "name": "7. Rabindranath Tagore — Aatmatraan (आत्मत्राण)",
+              "highYield": false
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Literature — Sanchayan Bhag 2 (Supplementary)",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "sc-1",
+              "name": "1. Harihar Kaka (हरिहर काका)",
+              "highYield": true
+            },
+            {
+              "id": "sc-2",
+              "name": "2. Sapnon Ke-Se Din (सपनों के-से दिन)",
+              "highYield": true
+            },
+            {
+              "id": "sc-3",
+              "name": "3. Topi Shukla (टोपी शुक्ला)",
+              "highYield": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sanskrit",
+      "name": "Sanskrit",
+      "code": "122",
+      "theoryMarks": 80,
+      "internalMarks": 20,
+      "units": [
+        {
+          "unit": "Section A: Unseen Comprehension (अपठित अवबोधनम्)",
+          "marks": 10,
+          "chapters": [
+            {
+              "id": "sn-r1",
+              "name": "Apatith Gadyansh (अपठित गद्यांश — 10M)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section B: Writing (रचनात्मकं कार्यम्)",
+          "marks": 15,
+          "chapters": [
+            {
+              "id": "sn-w1",
+              "name": "Patra-Lekhanam, Chitra-Varnanam / Anuchhed, Anuvad (15M)",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section C: Grammar (अनुप्रयुक्त-व्याकरणम्)",
+          "marks": 25,
+          "chapters": [
+            {
+              "id": "sn-g1",
+              "name": "Sandhi (Vyanjana & Visarga) & Samas (Tatpurusha, Bahuvrihi, Avyayibhava, Dvandva)",
+              "highYield": true
+            },
+            {
+              "id": "sn-g2",
+              "name": "Pratyaya (Matup, Thak, Tva, Tal, Tap, Ngiip), Vachya Parivartan, Samay (Time), Avyaya & Ashuddhi-Sanshodhan",
+              "highYield": true
+            }
+          ]
+        },
+        {
+          "unit": "Section D: Literature — पठित अवबोधनम् (Shemushi Bhag 2)",
+          "marks": 30,
+          "chapters": [
+            {
+              "id": "sn-s1",
+              "name": "1. Shuchiparyavaranam (शुचिपर्यावरणम्)",
+              "highYield": true
+            },
+            {
+              "id": "sn-s2",
+              "name": "2. Buddhirbalavati Sada (बुद्धिर्बलवती सदा)",
+              "highYield": true
+            },
+            {
+              "id": "sn-s3",
+              "name": "4. Shishulalanam (शिशुलालनम्)",
+              "highYield": false,
+              "deletedNote": "Ch. 3 Vyayamah Sarvada Pathyah removed"
+            },
+            {
+              "id": "sn-s4",
+              "name": "5. Janani Tulyavatsala (जननी तुल्यवत्सला)",
+              "highYield": true
+            },
+            {
+              "id": "sn-s5",
+              "name": "6. Subhashitani (सुभाषितानि)",
+              "highYield": true
+            },
+            {
+              "id": "sn-s6",
+              "name": "7. Sauhardam Prakrteh Shobha (सौहार्दं प्रकृतेः शोभा)",
+              "highYield": true
+            },
+            {
+              "id": "sn-s7",
+              "name": "8. Vichitrah Sakshi (विचित्रः साक्षी)",
+              "highYield": true
+            },
+            {
+              "id": "sn-s8",
+              "name": "9. Suktayah (सूक्तयः)",
+              "highYield": true
+            },
+            {
+              "id": "sn-s9",
+              "name": "12. Anyoktayah (अन्योक्तयः)",
+              "highYield": false,
+              "deletedNote": "Ch. 10 & Ch. 11 removed in rationalised syllabus"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "compulsory": [
+    "english",
+    "math",
+    "science",
+    "sst"
+  ],
+  "languages": [
+    "french",
+    "hindi-a",
+    "hindi-b",
+    "sanskrit"
+  ]
+}

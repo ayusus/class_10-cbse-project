@@ -1,0 +1,414 @@
+import type {
+  AiGeneratedPaperResponse,
+  ArchivePyqItem,
+  BoardPaperPyqResponse,
+  CatalogResponse,
+  ChapterChecklist,
+  ChapterRow,
+  ConfidenceDb,
+  LanguageSectionKey,
+  MathLevel,
+  OverviewResponse,
+  PaperCategory,
+  PaperItem,
+  PaperStatus,
+  PyqQuestion,
+  QuestionTypeKey,
+  QuizBlueprintCounts,
+  SecondLanguageId,
+  StudentProfile,
+  StudyTask,
+  TutorTriggerContext,
+} from "@/types";
+
+// Keep Bearer token strictly in memory — NEVER in localStorage or sessionStorage
+let memoryToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  memoryToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return memoryToken;
+}
+
+export class ApiClientError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (memoryToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${memoryToken}`);
+  }
+
+  const res = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const contentType = res.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json");
+  const payload = isJson ? await res.json() : await res.text();
+
+  if (!res.ok) {
+    const errBody =
+      typeof payload === "object" && payload !== null
+        ? (payload as { error?: string; code?: string })
+        : {};
+    throw new ApiClientError(
+      res.status,
+      errBody.code ?? "REQUEST_FAILED",
+      errBody.error ?? `Request failed (${res.status})`,
+    );
+  }
+
+  return payload as T;
+}
+
+export const api = {
+  getCatalog: () => request<CatalogResponse>("/api/v1/catalog"),
+
+  getSession: () =>
+    request<{
+      authenticated: boolean;
+      accessToken?: string;
+      profile?: StudentProfile;
+    }>("/api/v1/auth/session"),
+
+  quickStart: async (input: {
+    displayName: string;
+    mathLevel: MathLevel;
+    secondLanguage: SecondLanguageId;
+  }) => {
+    const data = await request<{
+      accessToken: string;
+      profile: StudentProfile;
+    }>("/api/v1/auth/quick-start", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    setAuthToken(data.accessToken);
+    return data;
+  },
+
+  logout: async () => {
+    await request<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" });
+    setAuthToken(null);
+  },
+
+  getOverview: () => request<OverviewResponse>("/api/v1/overview"),
+
+  updateProfile: (patch: Partial<StudentProfile>) =>
+    request<StudentProfile>("/api/v1/profile", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+
+  getChapters: (subjectId?: string) => {
+    const qs = subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : "";
+    return request<{ chapters: ChapterRow[]; count: number }>(`/api/v1/chapters${qs}`);
+  },
+
+  updateChapterProgress: (
+    chapterId: string,
+    patch: {
+      completed?: boolean;
+      confidence?: ConfidenceDb;
+      checklist?: ChapterChecklist;
+      notes?: string;
+    },
+  ) =>
+    request<Record<string, unknown>>(
+      `/api/v1/chapters/${encodeURIComponent(chapterId)}/progress`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    ),
+
+  getTasks: () => request<{ tasks: StudyTask[] }>("/api/v1/tasks?limit=100"),
+
+  createTask: (input: {
+    title: string;
+    subjectId: string;
+    chapterId?: string | null;
+    type: string;
+    dueDate: string;
+    durationMinutes: number;
+    priority: "High" | "Medium" | "Low";
+    subtasks?: Array<{ title: string; done: boolean }>;
+  }) =>
+    request<StudyTask>("/api/v1/tasks", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  updateTask: (
+    taskId: string,
+    patch: {
+      title?: string;
+      type?: string;
+      subtasks?: Array<{ title: string; done: boolean }>;
+    },
+  ) =>
+    request<StudyTask>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+
+  toggleTaskComplete: (taskId: string, completed: boolean) =>
+    request<StudyTask>(`/api/v1/tasks/${encodeURIComponent(taskId)}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ completed }),
+    }),
+
+  deleteTask: (taskId: string) =>
+    request<void>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      method: "DELETE",
+    }),
+
+  logFocusSession: (input: {
+    taskId?: string | null;
+    chapterId?: string | null;
+    subjectId?: string | null;
+    minutes: number;
+    startedAt: string;
+    completedAt: string;
+    markTaskDone?: boolean;
+  }) =>
+    request<{ session: Record<string, unknown> }>("/api/v1/focus-sessions", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  getQuestions: (
+    params: {
+      subjectId?: string;
+      chapterId?: string;
+      marks?: number;
+      year?: string;
+      status?: string;
+      search?: string;
+      limit?: number;
+    } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    sp.set("includeAnswers", "true");
+    sp.set("limit", String(params.limit ?? 120));
+    if (params.subjectId) sp.set("subjectId", params.subjectId);
+    if (params.chapterId) sp.set("chapterId", params.chapterId);
+    if (params.marks) sp.set("marks", String(params.marks));
+    if (params.year) sp.set("year", params.year);
+    if (params.status) sp.set("status", params.status);
+    if (params.search) sp.set("search", params.search);
+    return request<{ questions: PyqQuestion[]; count: number }>(
+      `/api/v1/questions?${sp.toString()}`,
+    );
+  },
+
+  toggleBookmark: (questionId: string, bookmarked: boolean) =>
+    request<{ id: string; bookmarked: boolean }>(
+      `/api/v1/questions/${encodeURIComponent(questionId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ bookmarked }),
+      },
+    ),
+
+  generateQuiz: (input: {
+    mode: "smart" | "missed" | "board";
+    subjectId?: string;
+    chapterId?: string;
+    weakOnly?: boolean;
+    count?: number;
+    pyqsOnly?: boolean;
+  }) =>
+    request<{
+      mode: string;
+      count: number;
+      totalMarks: number;
+      questions: PyqQuestion[];
+    }>("/api/v1/quiz/generate", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  generateCustomPyqQuiz: (input: {
+    subjectId: string;
+    chapterId?: string;
+    chapterIds?: string[];
+    languageSection?: LanguageSectionKey;
+    languageSections?: LanguageSectionKey[];
+    includeInTextFacts?: boolean;
+    counts: QuizBlueprintCounts;
+  }) =>
+    request<{
+      subjectId: string;
+      count: number;
+      totalMarks: number;
+      shortfalls: Array<{ questionType: QuestionTypeKey; requested: number; available: number }>;
+      questions: ArchivePyqItem[];
+    }>("/api/v1/quiz/custom", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  generateBoardPaperFromPyqs: (input: {
+    subjectId: string;
+    chapterIds?: string[];
+    includeInTextFacts?: boolean;
+  }) =>
+    request<BoardPaperPyqResponse>("/api/v1/quiz/board-paper-pyqs", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  generateAiQuiz: (input: {
+    subjectId: string;
+    chapterId?: string;
+    chapterIds?: string[];
+    languageSection?: LanguageSectionKey;
+    languageSections?: LanguageSectionKey[];
+    mode: "quiz" | "paper";
+    difficulty: "NCERT Direct" | "Board Standard" | "High Competency";
+    includeInTextFacts?: boolean;
+    counts: QuizBlueprintCounts;
+  }) =>
+    request<AiGeneratedPaperResponse>("/api/v1/quiz/ai-generate", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  submitAttempt: (
+    questionId: string,
+    input: {
+      selectedOptionIndex?: number;
+      score?: number;
+      seconds?: number;
+      errorCause?: string;
+    },
+  ) =>
+    request<{
+      isCorrect: boolean;
+      score: number;
+      questionStatus: "Unsolved" | "Mistake" | "Mastered";
+      consecutiveCorrect: number;
+      updatedConfidence: ConfidenceDb;
+      chapterAccuracy: number;
+    }>(`/api/v1/questions/${encodeURIComponent(questionId)}/attempts`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  getPyqArchive: (
+    params: {
+      subjectId?: string;
+      chapterId?: string;
+      chapterIds?: string[];
+      languageSection?: LanguageSectionKey;
+      languageSections?: LanguageSectionKey[];
+      questionType?: QuestionTypeKey;
+      marks?: number;
+      search?: string;
+      includeInTextFacts?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.subjectId) sp.set("subjectId", params.subjectId);
+    if (params.chapterId) sp.set("chapterId", params.chapterId);
+    if (params.chapterIds && params.chapterIds.length > 0) {
+      sp.set("chapterIds", params.chapterIds.join(","));
+    }
+    if (params.languageSection) sp.set("languageSection", params.languageSection);
+    if (params.languageSections && params.languageSections.length > 0) {
+      sp.set("languageSections", params.languageSections.join(","));
+    }
+    if (params.questionType) sp.set("questionType", params.questionType);
+    if (params.marks) sp.set("marks", String(params.marks));
+    if (params.search) sp.set("search", params.search);
+    if (params.includeInTextFacts !== undefined) {
+      sp.set("includeInTextFacts", params.includeInTextFacts ? "true" : "false");
+    }
+    sp.set("limit", String(params.limit ?? 20));
+    sp.set("offset", String(params.offset ?? 0));
+    return request<{
+      totalInScope: number;
+      total: number;
+      subjectCounts: Record<string, number>;
+      sectionCounts: Record<string, number>;
+      chapterCounts: Record<string, number>;
+      typeCounts: Record<string, number>;
+      allowedQuestionTypes?: QuestionTypeKey[];
+      items: ArchivePyqItem[];
+    }>(`/api/v1/pyq-archive?${sp.toString()}`);
+  },
+
+  getPapers: (
+    params: {
+      subjectId?: string;
+      category?: PaperCategory;
+      status?: PaperStatus;
+    } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.subjectId) sp.set("subjectId", params.subjectId);
+    if (params.category) sp.set("category", params.category);
+    if (params.status) sp.set("status", params.status);
+    const qs = sp.toString();
+    return request<{
+      papers: PaperItem[];
+      summary: { total: number; done: number; solved: number; read: number };
+    }>(`/api/v1/papers${qs ? `?${qs}` : ""}`);
+  },
+
+  updatePaperStatus: (paperId: string, status: PaperStatus, notes?: string) =>
+    request<{ paper_id: string; status: PaperStatus; notes: string; updated_at: string }>(
+      `/api/v1/papers/${encodeURIComponent(paperId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status, ...(notes !== undefined ? { notes } : {}) }),
+      },
+    ),
+
+  tutorChat: (input: {
+    message: string;
+    history: Array<{ role: "user" | "model"; text: string }>;
+    mode: TutorTriggerContext["mode"];
+    subjectId?: string;
+    chapterId?: string;
+    questionId?: string;
+    recentQuizSummary?: TutorTriggerContext["recentQuizSummary"];
+  }) =>
+    request<{
+      reply: string;
+      referencedPyqs: Array<{ source: string; chapter: string; snippet: string }>;
+    }>("/api/v1/tutor/chat", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  exportBackup: () => request<Record<string, unknown>>("/api/v1/backup"),
+
+  importBackup: (data: Record<string, unknown>) =>
+    request<{ restored: boolean; profile: StudentProfile }>("/api/v1/backup/import", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+};

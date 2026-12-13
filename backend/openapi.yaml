@@ -1,0 +1,478 @@
+openapi: 3.1.0
+info:
+  title: orbit. CBSE Class 10 API
+  version: 1.0.0
+  description: >-
+    Backend-only study planner API. Strictly limited to CBSE Class 10.
+    Science (086) and Social Science (087) remain separate subjects.
+servers:
+  - url: http://localhost:8787
+tags:
+  - name: Auth
+  - name: Profile
+  - name: Catalog
+  - name: Planning
+  - name: Questions
+  - name: Analytics
+  - name: Portability
+paths:
+  /health:
+    get:
+      tags: [Catalog]
+      summary: Liveness and database connectivity check
+      responses:
+        "200":
+          description: Healthy
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Create student account and personalized profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName, email, password]
+              properties:
+                displayName: { type: string, minLength: 1, maxLength: 48 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 10, maxLength: 128 }
+                mathLevel: { type: string, enum: [Standard, Basic], default: Standard }
+                secondLanguage: { type: string, enum: [french, hindi-b, sanskrit], default: french }
+                targetPercentage: { type: number, minimum: 1, maximum: 100, default: 95 }
+                dailyGoalHours: { type: number, minimum: 0.5, maximum: 16, default: 4 }
+                firstExamDate: { type: [string, "null"], format: date, description: Omit to use the next mid-February default. }
+      responses:
+        "201": { description: Account and bearer token created }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { description: Email is already registered }
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate and return a bearer token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200": { description: Authenticated }
+        "401": { description: Invalid credentials }
+  /api/v1/catalog:
+    get:
+      tags: [Catalog]
+      summary: Get four compulsory subjects and the three allowed second-language options
+      responses:
+        "200": { description: Four compulsory subjects, three language choices, and selected scope when authenticated }
+  /api/v1/profile:
+    get:
+      tags: [Profile]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Current student's profile }
+    patch:
+      tags: [Profile]
+      security: [{ bearerAuth: [] }]
+      summary: Update onboarding and target settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayName: { type: string, maxLength: 48 }
+                mathLevel: { type: string, enum: [Standard, Basic] }
+                secondLanguage: { type: string, enum: [french, hindi-b, sanskrit] }
+                targetPercentage: { type: number, minimum: 1, maximum: 100 }
+                dailyGoalHours: { type: number, minimum: 0.5, maximum: 16 }
+                firstExamDate: { type: [string, "null"], format: date }
+      responses:
+        "200": { description: Updated profile }
+  /api/v1/overview:
+    get:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Dashboard counters, next board paper, and high-priority chapters
+      responses:
+        "200": { description: Overview data }
+  /api/v1/chapters:
+    get:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Selected syllabus chapters with per-user progress
+      parameters:
+        - in: query
+          name: subjectId
+          schema: { type: string }
+        - in: query
+          name: dueOnly
+          schema: { type: boolean }
+      responses:
+        "200": { description: Chapter catalogue and progress }
+  /api/v1/chapters/due:
+    get:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Chapters currently due for spaced review
+      responses:
+        "200": { description: Due chapter list }
+  /api/v1/chapters/{chapterId}/progress:
+    patch:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: chapterId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                completed: { type: boolean }
+                confidence: { type: string, enum: [Weak, Shaky, Confident] }
+                pinned: { type: boolean }
+                checklist: { type: object, additionalProperties: { type: boolean } }
+                notes: { type: string, maxLength: 20000 }
+      responses:
+        "200": { description: Saved chapter progress }
+  /api/v1/chapters/{chapterId}/reviews:
+    post:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Record confidence and calculate the next SM-2-style review date
+      parameters:
+        - in: path
+          name: chapterId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confidence]
+              properties:
+                confidence: { type: string, enum: [Weak, Shaky, Confident] }
+      responses:
+        "201": { description: Saved review and next review date }
+  /api/v1/tasks:
+    get:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: List, filter, and paginate the student's tasks
+      parameters:
+        - in: query
+          name: subjectId
+          schema: { type: string }
+        - in: query
+          name: dueDate
+          schema: { type: string, format: date }
+        - in: query
+          name: status
+          schema: { type: string, enum: [open, completed, overdue] }
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: to
+          schema: { type: string, format: date }
+        - in: query
+          name: sort
+          schema: { type: string, enum: [dueDate, priority, subject], default: dueDate }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200": { description: Task page }
+    post:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Create task with optional chapter, subtasks, block, due date, and priority
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, subjectId, type, dueDate, durationMinutes]
+              properties:
+                title: { type: string, maxLength: 160 }
+                subjectId: { type: string }
+                chapterId: { type: [string, "null"] }
+                type:
+                  type: string
+                  enum: [Homework, Sample Paper, PYQ Drill, Revision, "Pre-Board / Unit Test", "Portfolio / Internal", "Map & Diagram Practice"]
+                dueDate: { type: string, format: date }
+                durationMinutes: { type: integer, enum: [15, 30, 45, 60, 120, 180] }
+                priority: { type: string, enum: [High, Medium, Low] }
+                timeBlock: { type: [string, "null"], enum: [Morning, Afternoon, Evening, null] }
+                subtasks: { type: array, items: { type: string }, maxItems: 30 }
+      responses:
+        "201": { description: Created task }
+  /api/v1/tasks/{taskId}:
+    patch:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Updated task }
+    delete:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204": { description: Deleted }
+  /api/v1/tasks/{taskId}/complete:
+    post:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Completion state updated }
+  /api/v1/tasks/rollover:
+    post:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Move overdue open tasks to a selected date
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetDate]
+              properties:
+                targetDate: { type: string, format: date }
+                taskIds: { type: array, items: { type: string, format: uuid }, maxItems: 100 }
+      responses:
+        "200": { description: Number and details of rescheduled tasks }
+  /api/v1/questions:
+    get:
+      tags: [Questions]
+      security: [{ bearerAuth: [] }]
+      summary: Search source-verified questions; answers are hidden unless requested
+      parameters:
+        - in: query
+          name: subjectId
+          schema: { type: string }
+        - in: query
+          name: chapterId
+          schema: { type: string }
+        - in: query
+          name: marks
+          schema: { type: integer, minimum: 1, maximum: 5 }
+        - in: query
+          name: format
+          schema: { type: string, enum: [MCQ, Assertion-Reason, Case-Based, Subjective] }
+        - in: query
+          name: year
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string, enum: [Unsolved, Mistake, Mastered] }
+        - in: query
+          name: bookmarked
+          schema: { type: boolean }
+        - in: query
+          name: mathsLevel
+          schema: { type: string, enum: [Standard, Basic, Both] }
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: includeAnswers
+          schema: { type: boolean, default: false }
+      responses:
+        "200": { description: Question page }
+  /api/v1/questions/import:
+    post:
+      tags: [Questions]
+      security: [{ bearerAuth: [] }]
+      summary: Idempotently import a batch of source-verified questions
+      description: Requires a unique externalId, isPYQ=true, and year or paperSource. Math records require mathsLevel; objective questions require options and correctIndex.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 500
+              items:
+                type: object
+                required: [externalId, subjectId, chapterId, marks, format, question, isPYQ]
+                properties:
+                  externalId: { type: string }
+                  subjectId: { type: string }
+                  chapterId: { type: string }
+                  marks: { type: integer, enum: [1, 2, 3, 4, 5] }
+                  format: { type: string, enum: [MCQ, Assertion-Reason, Case-Based, Subjective] }
+                  year: { type: string }
+                  paperSource: { type: string }
+                  mathsLevel: { type: string, enum: [Standard, Basic, Both] }
+                  question: { type: string }
+                  answer: { type: string }
+                  steps: { type: array, items: { type: string } }
+                  options: { type: array, items: { type: string } }
+                  correctIndex: { type: integer, minimum: 0 }
+                  media: { type: array, items: { type: object } }
+                  metadata: { type: object }
+                  isPYQ: { type: boolean, const: true }
+      responses:
+        "201": { description: Imported/updated count and question IDs }
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /api/v1/questions/{questionId}/attempts:
+    post:
+      tags: [Questions]
+      security: [{ bearerAuth: [] }]
+      summary: Record answer, compute objective correctness, log mistakes automatically
+      parameters:
+        - in: path
+          name: questionId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                selectedOptionIndex: { type: integer, minimum: 0 }
+                score: { type: number, minimum: 0 }
+                seconds: { type: integer, minimum: 0 }
+                confidenceBefore: { type: string, enum: [Sure, Guessing] }
+                errorCause: { type: string, enum: ["Conceptual Gap", "Formula / Grammar Error", "Silly / Reading Error", "Time Pressure", "Diagram / Unit Missing"] }
+      responses:
+        "201": { description: Saved attempt and correctness result }
+  /api/v1/mistakes:
+    get:
+      tags: [Questions]
+      security: [{ bearerAuth: [] }]
+      summary: Filter the mistake notebook
+      responses:
+        "200": { description: Mistake list }
+    post:
+      tags: [Questions]
+      security: [{ bearerAuth: [] }]
+      summary: Manually log a school test or paper mistake
+      responses:
+        "201": { description: Created mistake }
+  /api/v1/focus-sessions:
+    post:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Save completed focus session and optional energy check-in
+      responses:
+        "201": { description: Saved focus session }
+  /api/v1/exam-dates:
+    get:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Exam dates }
+  /api/v1/exam-dates/{subjectId}:
+    put:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: subjectId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Upserted subject exam date }
+  /api/v1/planner/revision-schedule:
+    get:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Generate 1–30 days of weighted revision and exam-gap suggestions
+      parameters:
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: days
+          schema: { type: integer, minimum: 1, maximum: 30, default: 30 }
+      responses:
+        "200": { description: Daily chapter recommendations and exam prep gaps }
+  /api/v1/internal-assessments:
+    get:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: 20-mark tracker records }
+    put:
+      tags: [Planning]
+      security: [{ bearerAuth: [] }]
+      summary: Upsert a 5-mark internal assessment component
+      responses:
+        "200": { description: Saved tracker record }
+  /api/v1/analytics:
+    get:
+      tags: [Analytics]
+      security: [{ bearerAuth: [] }]
+      summary: Subject/chapter mastery, error causes, trends, confidence calibration, and focus stats
+      responses:
+        "200": { description: Analytics report }
+  /api/v1/backup:
+    get:
+      tags: [Portability]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Per-user JSON backup }
+  /api/v1/calendar.ics:
+    get:
+      tags: [Portability]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: ICS calendar containing tasks and exam dates
+          content:
+            text/calendar:
+              schema: { type: string }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code]
+            properties:
+              error: { type: string }
+              code: { type: string }
+              details: { type: array, items: { type: object } }

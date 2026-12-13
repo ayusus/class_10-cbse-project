@@ -1,0 +1,642 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Onboarding } from "@/components/Onboarding";
+import { PracticeView } from "@/components/PracticeView";
+import { ProfileModal, type SettingsTabId } from "@/components/ProfileModal";
+import { StudyTimerSidebar, type FocusTimerController } from "@/components/StudyTimerSidebar";
+import { SyllabusView } from "@/components/SyllabusView";
+import { TodayView } from "@/components/TodayView";
+import { TopBar } from "@/components/TopBar";
+import { TutorDrawer } from "@/components/TutorDrawer";
+import { VaultView } from "@/components/VaultView";
+import {
+  applySettingsToDocument,
+  getThemeOption,
+  loadAppSettings,
+  saveAppSettings,
+  type AppSettings,
+} from "@/data/themes";
+import { api, setAuthToken } from "@/lib/api";
+import {
+  getDailyAutoSaveHistory,
+  getLatestAutoBackup,
+  saveAutoBackupSnapshot,
+  type DailyProgressCheckpoint,
+} from "@/lib/autoSave";
+import type {
+  ChapterChecklist,
+  ChapterRow,
+  ConfidenceDb,
+  MainTab,
+  MathLevel,
+  OverviewResponse,
+  PaperItem,
+  PaperStatus,
+  PracticeLaunchConfig,
+  PyqQuestion,
+  SecondLanguageId,
+  StudentProfile,
+  StudyTask,
+  TutorTriggerContext,
+} from "@/types";
+
+function playCompletionChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(587.33, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.18);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
+export const App: React.FC = () => {
+  const [booting, setBooting] = useState(true);
+  const [profile, setProfile] = useState<StudentProfile | null>(null);
+  const [activeTab, setActiveTab] = useState<MainTab>("today");
+
+  // Persistent App Settings & 10-Theme Customization
+  const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
+
+  useEffect(() => {
+    applySettingsToDocument(settings);
+    saveAppSettings(settings);
+  }, [settings]);
+
+  // Workspace data
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [chapters, setChapters] = useState<ChapterRow[]>([]);
+  const [tasks, setTasks] = useState<StudyTask[]>([]);
+  const [questions, setQuestions] = useState<PyqQuestion[]>([]);
+  const [papers, setPapers] = useState<PaperItem[]>([]);
+
+  // Daily Auto-Save tracking
+  const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string | null>(
+    () => getLatestAutoBackup()?.savedAt ?? null,
+  );
+  const [dailyCheckpoints, setDailyCheckpoints] = useState<DailyProgressCheckpoint[]>(() =>
+    getDailyAutoSaveHistory(),
+  );
+  const autoSaveEnabledRef = useRef(settings.autoSaveEnabled);
+  autoSaveEnabledRef.current = settings.autoSaveEnabled;
+  const profileRef = useRef<StudentProfile | null>(null);
+  profileRef.current = profile;
+
+  // Overlays & cross-tab triggers
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("appearance");
+  const [tutorOpen, setTutorOpen] = useState(false);
+  const [tutorContext, setTutorContext] = useState<TutorTriggerContext | null>(null);
+  const [launchPracticeConfig, setLaunchPracticeConfig] = useState<PracticeLaunchConfig | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Persistent Customizable Side Study Timer
+  const [timerMode, setTimerMode] = useState<"study" | "break">("study");
+  const [timerTotalMins, setTimerTotalMins] = useState(() => settings.defaultStudyMinutes);
+  const [timerSecondsLeft, setTimerSecondsLeft] = useState(() => settings.defaultStudyMinutes * 60);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [sessionsCompleted, setSessionsCompleted] = useState(0);
+  const [timerLinkedTask, setTimerLinkedTask] = useState<StudyTask | null>(null);
+  const [timerLinkedChapterId, setTimerLinkedChapterId] = useState<string | null>(null);
+  const timerStartedAtRef = useRef<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 3400);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  const performAutoSaveSnapshot = useCallback(async (force = false): Promise<void> => {
+    if (!force && !autoSaveEnabledRef.current) return;
+    if (!profileRef.current) return;
+    try {
+      const backup = await api.exportBackup();
+      const saved = saveAutoBackupSnapshot(backup);
+      if (saved) {
+        setLastAutoSavedAt(saved.savedAt);
+        setDailyCheckpoints(getDailyAutoSaveHistory());
+      }
+    } catch {
+      // Non-fatal background sync error
+    }
+  }, []);
+
+  const loadWorkspaceData = useCallback(
+    async (triggerAutoSave = true) => {
+      const [ov, chRes, taskRes, qRes, paperRes] = await Promise.all([
+        api.getOverview(),
+        api.getChapters(),
+        api.getTasks(),
+        api.getQuestions({ limit: 150 }),
+        api.getPapers(),
+      ]);
+      setOverview(ov);
+      setProfile(ov.profile);
+      profileRef.current = ov.profile;
+      setChapters(chRes.chapters);
+      setTasks(taskRes.tasks);
+      setQuestions(qRes.questions);
+      setPapers(paperRes.papers);
+
+      if (triggerAutoSave && autoSaveEnabledRef.current) {
+        void performAutoSaveSnapshot(false);
+      }
+    },
+    [performAutoSaveSnapshot],
+  );
+
+  // Restore HttpOnly cookie session OR auto-recover from daily browser snapshot so data is NEVER erased
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const sess = await api.getSession();
+        if (active && sess.authenticated && sess.accessToken && sess.profile) {
+          setAuthToken(sess.accessToken);
+          setProfile(sess.profile);
+          profileRef.current = sess.profile;
+          await loadWorkspaceData(true);
+          return;
+        }
+
+        // Fallback zero-loss recovery: if server restarted or container reset, seamlessly restore from auto-saved daily snapshot!
+        const latest = getLatestAutoBackup();
+        if (active && latest && latest.backup) {
+          const validLang = (
+            ["french", "hindi-a", "hindi-b", "sanskrit"].includes(latest.secondLanguage)
+              ? latest.secondLanguage
+              : "french"
+          ) as SecondLanguageId;
+          const started = await api.quickStart({
+            displayName: latest.displayName || "Student",
+            mathLevel: latest.mathLevel === "Basic" ? "Basic" : "Standard",
+            secondLanguage: validLang,
+          });
+          setAuthToken(started.accessToken);
+          const restored = await api.importBackup(latest.backup);
+          if (active) {
+            setProfile(restored.profile);
+            profileRef.current = restored.profile;
+            await loadWorkspaceData(true);
+            showToast(`Welcome back, ${restored.profile.displayName}! Your saved progress was restored automatically.`);
+          }
+        }
+      } catch {
+        // Fresh onboarding flow if no session and no saved snapshot
+      } finally {
+        if (active) setBooting(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadWorkspaceData, showToast]);
+
+  // Periodic background daily auto-save + save when leaving/hiding tab
+  useEffect(() => {
+    if (!profile || !settings.autoSaveEnabled) return;
+    const intervalId = window.setInterval(() => {
+      void performAutoSaveSnapshot(false);
+    }, 120_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        void performAutoSaveSnapshot(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [profile, settings.autoSaveEnabled, performAutoSaveSnapshot]);
+
+  // Customizable Study Timer tick
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = window.setInterval(() => {
+      setTimerSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          if (settings.timerSound) {
+            playCompletionChime();
+          }
+          if (timerMode === "study") {
+            setSessionsCompleted((c) => c + 1);
+            showToast("Study session complete! Click Log Study Session to record your minutes.");
+          } else {
+            showToast("Break complete! Ready for your next study block.");
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerRunning, timerMode, settings.timerSound, showToast]);
+
+  const activeSubjects = useMemo(() => {
+    if (!profile) return ["english", "math", "science", "sst", "french"];
+    return ["english", "math", "science", "sst", profile.secondLanguage];
+  }, [profile]);
+
+  const missedCount = useMemo(
+    () => questions.filter((q) => q.status === "Mistake").length,
+    [questions],
+  );
+
+  const handleUpdateSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        if (patch.themeId && patch.themeId !== prev.themeId) {
+          const opt = getThemeOption(patch.themeId);
+          showToast(`Theme switched to ${opt.name}.`);
+        }
+        if (patch.defaultStudyMinutes && !timerRunning && timerMode === "study") {
+          setTimerTotalMins(patch.defaultStudyMinutes);
+          setTimerSecondsLeft(patch.defaultStudyMinutes * 60);
+        }
+        if (patch.defaultBreakMinutes && !timerRunning && timerMode === "break") {
+          setTimerTotalMins(patch.defaultBreakMinutes);
+          setTimerSecondsLeft(patch.defaultBreakMinutes * 60);
+        }
+        return next;
+      });
+    },
+    [showToast, timerRunning, timerMode],
+  );
+
+  const handleOnboarding = async (input: {
+    displayName: string;
+    mathLevel: MathLevel;
+    secondLanguage: SecondLanguageId;
+  }) => {
+    const res = await api.quickStart(input);
+    setProfile(res.profile);
+    profileRef.current = res.profile;
+    await loadWorkspaceData(true);
+    showToast(`Welcome, ${res.profile.displayName}! Auto-save is active for all your daily progress.`);
+  };
+
+  const handleSaveProfile = async (patch: Partial<StudentProfile>) => {
+    const updated = await api.updateProfile(patch);
+    setProfile(updated);
+    await loadWorkspaceData(true);
+  };
+
+  const handleSaveSubjectTargets = async (subjectTargets: Record<string, number>) => {
+    const updated = await api.updateProfile({ subjectTargets });
+    setProfile(updated);
+    await loadWorkspaceData(true);
+    showToast(`Saved board exam targets — Aggregate: ${updated.targetPercentage}%`);
+  };
+
+  const handleAddTask = async (input: {
+    title: string;
+    subjectId: string;
+    chapterId: string | null;
+    type: string;
+    dueDate: string;
+    priority: "High" | "Medium";
+    durationMinutes?: number;
+  }) => {
+    await api.createTask({
+      title: input.title,
+      subjectId: input.subjectId,
+      chapterId: input.chapterId,
+      type: input.type || "Study Target",
+      dueDate: input.dueDate,
+      durationMinutes: input.durationMinutes ?? settings.defaultStudyMinutes,
+      priority: input.priority,
+    });
+    await loadWorkspaceData(true);
+    showToast(`Added target: ${input.title}`);
+  };
+
+  const handleUpdateTaskType = async (taskId: string, type: string, completed?: boolean) => {
+    await api.updateTask(taskId, { type });
+    if (completed !== undefined) {
+      await api.toggleTaskComplete(taskId, completed);
+    }
+    await loadWorkspaceData(true);
+  };
+
+  const handleToggleTask = async (taskId: string, completed: boolean) => {
+    await api.toggleTaskComplete(taskId, completed);
+    await loadWorkspaceData(true);
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    await api.deleteTask(taskId);
+    if (timerLinkedTask?.id === taskId) {
+      setTimerLinkedTask(null);
+    }
+    await loadWorkspaceData(true);
+    showToast("Target removed.");
+  };
+
+  const handleUpdateChapter = async (
+    chapterId: string,
+    patch: {
+      completed?: boolean;
+      confidence?: ConfidenceDb;
+      checklist?: ChapterChecklist;
+      notes?: string;
+    },
+  ) => {
+    await api.updateChapterProgress(chapterId, patch);
+    await loadWorkspaceData(true);
+    if (patch.notes !== undefined) {
+      showToast("Chapter notes saved.");
+    }
+  };
+
+  const handleUpdatePaperStatus = async (paperId: string, status: PaperStatus) => {
+    await api.updatePaperStatus(paperId, status);
+    await loadWorkspaceData(true);
+    showToast(`Paper marked as ${status}.`);
+  };
+
+  const handleAddPaperTarget = async (paper: PaperItem) => {
+    await api.createTask({
+      title: `Solve ${paper.title}`,
+      subjectId: paper.subjectId,
+      chapterId: null,
+      type: "Paper: Solve",
+      dueDate: new Date().toISOString().slice(0, 10),
+      durationMinutes: paper.durationMinutes || 180,
+      priority: "High",
+    });
+    await loadWorkspaceData(true);
+    showToast(`Added "Solve ${paper.title}" to Today's Targets.`);
+  };
+
+  const handleRestoreCheckpoint = async (checkpoint: DailyProgressCheckpoint) => {
+    const res = await api.importBackup(checkpoint.backup);
+    setProfile(res.profile);
+    await loadWorkspaceData(true);
+    showToast(`Restored saved progress from ${checkpoint.date}.`);
+  };
+
+  const timerController: FocusTimerController = useMemo(
+    () => ({
+      secondsLeft: timerSecondsLeft,
+      totalMinutes: timerTotalMins,
+      mode: timerMode,
+      running: timerRunning,
+      sessionsCompleted,
+      linkedTask: timerLinkedTask,
+      linkedChapterId: timerLinkedChapterId,
+      selectMode: (mode: "study" | "break", minutes: number) => {
+        setTimerRunning(false);
+        setTimerMode(mode);
+        setTimerTotalMins(minutes);
+        setTimerSecondsLeft(minutes * 60);
+      },
+      startForTask: (task: StudyTask) => {
+        const mins = Math.max(
+          10,
+          Math.min(180, task.duration_minutes || settings.defaultStudyMinutes || 45),
+        );
+        setTimerLinkedTask(task);
+        setTimerLinkedChapterId(task.chapter_id);
+        setTimerMode("study");
+        setTimerTotalMins(mins);
+        setTimerSecondsLeft(mins * 60);
+        timerStartedAtRef.current = new Date().toISOString();
+        setTimerRunning(true);
+        showToast(`${mins}m Study Timer started for "${task.title}".`);
+      },
+      setLinkedChapterId: (cid: string | null) => {
+        setTimerLinkedTask(null);
+        setTimerLinkedChapterId(cid);
+      },
+      toggleRunning: () => {
+        setTimerRunning((prev) => {
+          if (!prev && !timerStartedAtRef.current) {
+            timerStartedAtRef.current = new Date().toISOString();
+          }
+          return !prev;
+        });
+      },
+      reset: () => {
+        setTimerRunning(false);
+        setTimerSecondsLeft(timerTotalMins * 60);
+        timerStartedAtRef.current = null;
+      },
+      completeAndLog: async (markTaskDone: boolean) => {
+        const elapsedMinutes = Math.max(
+          1,
+          Math.round((timerTotalMins * 60 - timerSecondsLeft) / 60) || timerTotalMins,
+        );
+        const completedAt = new Date().toISOString();
+        const startedAt =
+          timerStartedAtRef.current ??
+          new Date(Date.now() - elapsedMinutes * 60_000).toISOString();
+
+        await api.logFocusSession({
+          taskId: timerLinkedTask?.id ?? null,
+          chapterId: timerLinkedChapterId ?? timerLinkedTask?.chapter_id ?? null,
+          subjectId: timerLinkedTask?.subject_id ?? null,
+          minutes: Math.min(240, elapsedMinutes),
+          startedAt,
+          completedAt,
+          markTaskDone,
+        });
+        setTimerRunning(false);
+        setSessionsCompleted((c) => c + 1);
+        setTimerSecondsLeft(timerTotalMins * 60);
+        timerStartedAtRef.current = null;
+        if (markTaskDone) setTimerLinkedTask(null);
+        await loadWorkspaceData(true);
+        showToast(`Logged & auto-saved ${elapsedMinutes} minutes of focused study.`);
+      },
+    }),
+    [
+      timerSecondsLeft,
+      timerTotalMins,
+      timerMode,
+      timerRunning,
+      sessionsCompleted,
+      timerLinkedTask,
+      timerLinkedChapterId,
+      settings.defaultStudyMinutes,
+      loadWorkspaceData,
+      showToast,
+    ],
+  );
+
+  const handleLaunchPractice = useCallback((config: PracticeLaunchConfig) => {
+    setLaunchPracticeConfig(config);
+    setActiveTab("practice");
+  }, []);
+
+  const handleAskTutor = useCallback((ctx: TutorTriggerContext) => {
+    setTutorContext(ctx);
+    setTutorOpen(true);
+  }, []);
+
+  const openSettingsAt = useCallback((tab: SettingsTabId) => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
+
+  if (booting) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-secondary)] text-[17px]">
+        Loading Class 10 Board Prep...
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return <Onboarding onComplete={handleOnboarding} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col selection:bg-indigo-500/30 selection:text-indigo-200">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        profile={profile}
+        themeId={settings.themeId}
+        onOpenThemes={() => openSettingsAt("appearance")}
+        onOpenSettings={() => openSettingsAt("profile")}
+        missedCount={missedCount}
+      />
+
+      {/* Two-Column Shell: Persistent Customizable Study Timer + Main Content */}
+      <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6 flex-1 flex flex-col lg:flex-row gap-6 items-start pb-24">
+        <StudyTimerSidebar
+          profile={profile}
+          overview={overview}
+          chapters={chapters}
+          timer={timerController}
+          onEditProfile={() => openSettingsAt("profile")}
+        />
+
+        <main className="flex-1 w-full min-w-0">
+          {activeTab === "today" && (
+            <TodayView
+              profile={profile}
+              overview={overview}
+              tasks={tasks}
+              chapters={chapters}
+              papers={papers}
+              activeSubjects={activeSubjects}
+              activeTimerTaskId={timerRunning ? timerLinkedTask?.id ?? null : null}
+              onStartTaskTimer={timerController.startForTask}
+              onAddTask={handleAddTask}
+              onUpdateTaskType={handleUpdateTaskType}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onSaveSubjectTargets={handleSaveSubjectTargets}
+              onLaunchPractice={handleLaunchPractice}
+              onAskTutor={handleAskTutor}
+            />
+          )}
+
+          {activeTab === "syllabus" && (
+            <SyllabusView
+              profile={profile}
+              chapters={chapters}
+              activeSubjects={activeSubjects}
+              onUpdateChapter={handleUpdateChapter}
+              onLaunchPractice={handleLaunchPractice}
+              onAskTutor={handleAskTutor}
+            />
+          )}
+
+          {activeTab === "practice" && (
+            <PracticeView
+              profile={profile}
+              chapters={chapters}
+              activeSubjects={activeSubjects}
+              missedCount={missedCount}
+              defaultSstIncludeInText={settings.sstIncludeInTextDefault}
+              launchConfig={launchPracticeConfig}
+              onConsumeLaunchConfig={() => setLaunchPracticeConfig(null)}
+              onDataChanged={() => loadWorkspaceData(true)}
+              onAskTutor={handleAskTutor}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === "vault" && (
+            <VaultView
+              profile={profile}
+              chapters={chapters}
+              papers={papers}
+              activeSubjects={activeSubjects}
+              onUpdatePaperStatus={handleUpdatePaperStatus}
+              onAddPaperTarget={handleAddPaperTarget}
+              onLaunchPractice={handleLaunchPractice}
+              onAskTutor={handleAskTutor}
+            />
+          )}
+        </main>
+      </div>
+
+      {settingsOpen && (
+        <ProfileModal
+          profile={profile}
+          settings={settings}
+          initialTab={settingsTab}
+          lastAutoSavedAt={lastAutoSavedAt}
+          dailyCheckpoints={dailyCheckpoints}
+          onClose={() => setSettingsOpen(false)}
+          onSaveProfile={handleSaveProfile}
+          onUpdateSettings={handleUpdateSettings}
+          onSaveSnapshotNow={async () => {
+            await performAutoSaveSnapshot(true);
+            showToast("Daily progress snapshot saved.");
+          }}
+          onRestoreCheckpoint={handleRestoreCheckpoint}
+          onBackupRestored={async (restoredProfile) => {
+            setProfile(restoredProfile);
+            await loadWorkspaceData(true);
+          }}
+          onNotify={showToast}
+        />
+      )}
+
+      {/* Floating Bottom-Right CBSE Study Bot */}
+      <TutorDrawer
+        open={tutorOpen}
+        profile={profile}
+        context={tutorContext}
+        onToggle={() => setTutorOpen((v) => !v)}
+        onClose={() => setTutorOpen(false)}
+        onClearContext={() => setTutorContext(null)}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-5 z-50 px-5 py-3.5 rounded-xl bg-[var(--bg-surface)] border border-emerald-500/50 text-[var(--text-primary)] text-[15px] font-medium shadow-xl max-w-sm"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;
