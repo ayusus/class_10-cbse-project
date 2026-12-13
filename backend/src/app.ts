@@ -41,7 +41,17 @@ import {
 } from "./uploadedPyqLoader.js";
 
 type Dependencies = { pool: Pool; config: AppConfig };
-type UserRequest = FastifyRequest & { user: { sub: string; email: string } };
+type JwtUserClaims = {
+  sub: string;
+  email: string;
+  displayName?: string;
+  mathLevel?: "Standard" | "Basic";
+  secondLanguage?: string;
+  firstExamDate?: string | null;
+  targetPercentage?: number;
+  dailyGoalHours?: number;
+};
+type UserRequest = FastifyRequest & { user: JwtUserClaims };
 type ErrorBody = { error: string; code: string; details?: unknown };
 
 class ApiError extends Error {
@@ -75,7 +85,14 @@ const paperStatusSchema = z.enum(["Not Started", "Read", "Solved", "Done"]);
 const questionTypeSchema = z.enum(QUESTION_TYPES);
 const languageSectionSchema = z.enum(LANGUAGE_SECTIONS);
 
-const customQuizCountsSchema = z.record(questionTypeSchema, z.number().int().min(0).max(25));
+const customQuizCountsSchema = z.record(questionTypeSchema, z.number().int().min(0).max(30));
+
+const profileContextSchema = z.object({
+  displayName: z.string().trim().max(48).optional(),
+  mathLevel: z.enum(["Standard", "Basic"]).optional(),
+  secondLanguage: z.enum(languageIds).optional(),
+  targetPercentage: z.number().min(1).max(100).optional(),
+}).optional();
 
 const customPyqQuizSchema = z.object({
   subjectId: z.string().min(1),
@@ -85,6 +102,7 @@ const customPyqQuizSchema = z.object({
   languageSections: z.array(languageSectionSchema).max(4).optional(),
   includeInTextFacts: z.boolean().default(true),
   counts: customQuizCountsSchema,
+  profileContext: profileContextSchema,
 }).strict();
 
 const aiQuizGenerateSchema = z.object({
@@ -94,27 +112,31 @@ const aiQuizGenerateSchema = z.object({
   languageSection: languageSectionSchema.optional(),
   languageSections: z.array(languageSectionSchema).max(4).optional(),
   mode: z.enum(["quiz", "paper"]).default("quiz"),
+  exactBoardStructure: z.boolean().default(false),
   difficulty: z.enum(["NCERT Direct", "Board Standard", "High Competency"]).default("Board Standard"),
   includeInTextFacts: z.boolean().default(true),
-  counts: customQuizCountsSchema,
+  counts: customQuizCountsSchema.default({}),
+  profileContext: profileContextSchema,
 }).strict();
 
 const boardPaperPyqSchema = z.object({
   subjectId: z.string().min(1),
   chapterIds: z.array(z.string().min(1)).max(40).optional(),
   includeInTextFacts: z.boolean().default(true),
+  profileContext: profileContextSchema,
 }).strict();
 
 const tutorChatSchema = z.object({
-  message: z.string().trim().min(1).max(2000),
+  message: z.string().trim().min(1).max(4000),
   history: z.array(z.object({
     role: z.enum(["user", "model"]),
-    text: z.string().max(4000),
-  }).strict()).max(16).default([]),
+    text: z.string().max(16000),
+  }).strict()).max(20).default([]),
   mode: z.enum(["general", "test_analysis", "weakness_plan", "explain_chapter", "pyq_help"]).default("general"),
-  subjectId: z.string().optional(),
-  chapterId: z.string().optional(),
-  questionId: uuidSchema.optional(),
+  subjectId: z.string().max(40).optional(),
+  chapterId: z.string().max(80).optional(),
+  questionId: z.string().max(120).optional(),
+  profileContext: profileContextSchema,
   recentQuizSummary: z.object({
     mode: z.string().max(40),
     totalQuestions: z.number().int().min(0),
@@ -184,15 +206,55 @@ function requireChapterForSubject(chapterId: string | null | undefined, subjectI
   }
 }
 
-function tokenFor(app: FastifyInstance, user: { id: string; email: string }, expiresIn: string): string {
-  return app.jwt.sign({ sub: user.id, email: user.email }, { expiresIn });
+const DEFAULT_BOARD_EXAM_DATE = "2027-02-17";
+
+function normalizeFirstExamDate(raw: string | null | undefined): string {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return DEFAULT_BOARD_EXAM_DATE;
+  }
+  // Automatically upgrade legacy default dates (Feb 15) to the official Feb 17, 2027 board start date
+  if (raw === "2027-02-15" || raw === "2026-02-15") {
+    return DEFAULT_BOARD_EXAM_DATE;
+  }
+  return raw;
 }
 
 function defaultFirstExamDate(): string {
   const now = new Date();
+  const target2027 = Date.UTC(2027, 1, 17);
+  if (now.getTime() <= target2027) {
+    return DEFAULT_BOARD_EXAM_DATE;
+  }
   const year = now.getUTCFullYear();
-  const thisYearDate = Date.UTC(year, 1, 15);
-  return `${year + (now.getTime() > thisYearDate ? 1 : 0)}-02-15`;
+  const thisYearDate = Date.UTC(year, 1, 17);
+  return `${year + (now.getTime() > thisYearDate ? 1 : 0)}-02-17`;
+}
+
+function tokenFor(
+  app: FastifyInstance,
+  user: {
+    id: string;
+    email: string;
+    displayName?: string;
+    mathLevel?: "Standard" | "Basic";
+    secondLanguage?: string;
+    firstExamDate?: string | null;
+    targetPercentage?: number;
+    dailyGoalHours?: number;
+  },
+  expiresIn: string,
+): string {
+  const payload: JwtUserClaims = {
+    sub: user.id,
+    email: user.email,
+    ...(user.displayName ? { displayName: user.displayName } : {}),
+    ...(user.mathLevel ? { mathLevel: user.mathLevel } : {}),
+    ...(user.secondLanguage ? { secondLanguage: user.secondLanguage } : {}),
+    ...(user.firstExamDate !== undefined ? { firstExamDate: user.firstExamDate } : {}),
+    ...(user.targetPercentage !== undefined ? { targetPercentage: user.targetPercentage } : {}),
+    ...(user.dailyGoalHours !== undefined ? { dailyGoalHours: user.dailyGoalHours } : {}),
+  };
+  return app.jwt.sign(payload, { expiresIn });
 }
 
 function normalizeSubjectTargets(
@@ -220,7 +282,7 @@ function profilePublic(row: Record<string, unknown>) {
     targetPercentage,
     subjectTargets: normalizeSubjectTargets(row.subject_targets, secondLanguage, targetPercentage),
     dailyGoalHours: Number(row.daily_goal_hours),
-    firstExamDate: toIsoDate(row.first_exam_date),
+    firstExamDate: normalizeFirstExamDate(toIsoDate(row.first_exam_date)),
   };
 }
 
@@ -241,6 +303,42 @@ function questionPublic(row: Record<string, unknown>, includeAnswers: boolean) {
     metadata: metadata && typeof metadata === "object" ? metadata : {},
     media: Array.isArray(media) ? media : [],
   };
+}
+
+async function ensureUserProvisioned(pool: Pool, claims: JwtUserClaims): Promise<void> {
+  const existing = await pool.query("SELECT user_id FROM profiles WHERE user_id = $1", [claims.sub]);
+  if (existing.rows[0]) return;
+
+  const displayName = (claims.displayName && claims.displayName.trim().slice(0, 48)) || "Student";
+  const mathLevel: "Standard" | "Basic" = claims.mathLevel === "Basic" ? "Basic" : "Standard";
+  const secondLanguage =
+    claims.secondLanguage && catalog.languages.includes(claims.secondLanguage)
+      ? claims.secondLanguage
+      : "french";
+  const targetPercentage =
+    typeof claims.targetPercentage === "number" && claims.targetPercentage >= 1 && claims.targetPercentage <= 100
+      ? claims.targetPercentage
+      : 95;
+  const dailyGoalHours =
+    typeof claims.dailyGoalHours === "number" && claims.dailyGoalHours >= 0.5 && claims.dailyGoalHours <= 16
+      ? claims.dailyGoalHours
+      : 3;
+  const firstExamDate = normalizeFirstExamDate(claims.firstExamDate);
+  const email = claims.email || `student-${claims.sub.slice(0, 8)}@class10.local`;
+
+  await inTransaction(pool, async (client) => {
+    await client.query(
+      "INSERT INTO users (id, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
+      [claims.sub, email, "serverless-rehydrated"],
+    );
+    await client.query(
+      `INSERT INTO profiles (user_id, display_name, math_level, second_language, target_percentage, daily_goal_hours, first_exam_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [claims.sub, displayName, mathLevel, secondLanguage, targetPercentage, dailyGoalHours, firstExamDate],
+    );
+  });
+  await seedUserPyqs(pool, claims.sub, secondLanguage, mathLevel);
 }
 
 async function getProfile(pool: Pool, userId: string): Promise<Record<string, unknown>> {
@@ -332,24 +430,96 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
   await app.register(rateLimit, { max: 180, timeWindow: "1 minute" });
   await app.register(jwt, { secret: config.JWT_SECRET });
 
+  const hydratedUsers = new Set<string>();
+
   app.decorate("authenticate", async (request, reply) => {
+    let decoded: JwtUserClaims | null = null;
     try {
       await request.jwtVerify();
+      decoded = (request as UserRequest).user;
     } catch {
       const cookies = parseCookies(request.headers.cookie);
       const cookieToken = cookies[SESSION_COOKIE];
       if (cookieToken) {
         try {
-          const decoded = app.jwt.verify<{ sub: string; email: string }>(cookieToken);
+          decoded = app.jwt.verify<JwtUserClaims>(cookieToken);
           (request as UserRequest).user = decoded;
-          return;
         } catch {
-          // fall through to 401
+          decoded = null;
         }
       }
+    }
+
+    if (!decoded || !decoded.sub) {
       await reply.code(401).send({ error: "Authentication required.", code: "UNAUTHORIZED" } satisfies ErrorBody);
+      return;
+    }
+
+    if (!hydratedUsers.has(decoded.sub)) {
+      await ensureUserProvisioned(pool, decoded);
+      hydratedUsers.add(decoded.sub);
     }
   });
+
+  // Optional auth resolver for AI features, PYQ browsing, and paper catalogs:
+  // Uses the student's live DB profile when authenticated, or falls back cleanly
+  // to request profileContext so AI/PYQ endpoints NEVER fail with 401 on cold starts
+  // or cookie-blocked browsers (e.g., Brave Shields).
+  async function resolveOptionalProfile(
+    request: FastifyRequest,
+    fallback?: {
+      displayName?: string | undefined;
+      mathLevel?: "Standard" | "Basic" | undefined;
+      secondLanguage?: string | undefined;
+      targetPercentage?: number | undefined;
+    },
+  ): Promise<{ uid: string | null; profile: Record<string, unknown> }> {
+    let decoded: JwtUserClaims | null = null;
+    try {
+      await request.jwtVerify();
+      decoded = (request as UserRequest).user;
+    } catch {
+      const cookies = parseCookies(request.headers.cookie);
+      const cookieToken = cookies[SESSION_COOKIE];
+      if (cookieToken) {
+        try {
+          decoded = app.jwt.verify<JwtUserClaims>(cookieToken);
+          (request as UserRequest).user = decoded;
+        } catch {
+          decoded = null;
+        }
+      }
+    }
+
+    if (decoded && decoded.sub) {
+      try {
+        if (!hydratedUsers.has(decoded.sub)) {
+          await ensureUserProvisioned(pool, decoded);
+          hydratedUsers.add(decoded.sub);
+        }
+        const row = await getProfile(pool, decoded.sub);
+        return { uid: decoded.sub, profile: row };
+      } catch {
+        // Fall through cleanly to fallback profile
+      }
+    }
+
+    const lang =
+      fallback?.secondLanguage && catalog.languages.includes(fallback.secondLanguage)
+        ? fallback.secondLanguage
+        : "french";
+    return {
+      uid: null,
+      profile: {
+        display_name: fallback?.displayName?.trim() || "Student",
+        math_level: fallback?.mathLevel === "Basic" ? "Basic" : "Standard",
+        second_language: lang,
+        target_percentage: fallback?.targetPercentage ?? 95,
+        daily_goal_hours: 3,
+        first_exam_date: DEFAULT_BOARD_EXAM_DATE,
+      },
+    };
+  }
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof ApiError) {
@@ -432,7 +602,21 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
     });
 
     await seedUserPyqs(pool, id, input.secondLanguage, input.mathLevel);
-    const token = tokenFor(app, { id, email }, config.JWT_EXPIRES_IN);
+    hydratedUsers.add(id);
+    const token = tokenFor(
+      app,
+      {
+        id,
+        email,
+        displayName: input.displayName,
+        mathLevel: input.mathLevel,
+        secondLanguage: input.secondLanguage,
+        firstExamDate: defaultFirstExamDate(),
+        targetPercentage: 95,
+        dailyGoalHours: 3,
+      },
+      config.JWT_EXPIRES_IN,
+    );
     setSessionCookie(request, reply, token);
 
     return reply.code(201).send({
@@ -451,16 +635,33 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       return reply.send({ authenticated: false });
     }
     try {
-      const decoded = app.jwt.verify<{ sub: string; email: string }>(cookieToken);
+      const decoded = app.jwt.verify<JwtUserClaims>(cookieToken);
+      if (!hydratedUsers.has(decoded.sub)) {
+        await ensureUserProvisioned(pool, decoded);
+        hydratedUsers.add(decoded.sub);
+      }
       const profile = await getProfile(pool, decoded.sub);
-      await seedUserPyqs(pool, decoded.sub, String(profile.second_language), String(profile.math_level) as "Standard" | "Basic");
-      const freshToken = tokenFor(app, { id: decoded.sub, email: decoded.email }, config.JWT_EXPIRES_IN);
+      const pub = profilePublic(profile);
+      const freshToken = tokenFor(
+        app,
+        {
+          id: decoded.sub,
+          email: decoded.email,
+          displayName: pub.displayName,
+          mathLevel: pub.mathLevel,
+          secondLanguage: pub.secondLanguage,
+          firstExamDate: pub.firstExamDate,
+          targetPercentage: pub.targetPercentage,
+          dailyGoalHours: pub.dailyGoalHours,
+        },
+        config.JWT_EXPIRES_IN,
+      );
       setSessionCookie(request, reply, freshToken);
       return reply.send({
         authenticated: true,
         accessToken: freshToken,
         user: { id: decoded.sub, email: decoded.email },
-        profile: profilePublic(profile),
+        profile: pub,
       });
     } catch {
       clearSessionCookie(request, reply);
@@ -584,18 +785,49 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       ],
     );
     await seedUserPyqs(pool, userId(request), profile.secondLanguage, profile.mathLevel);
-    return reply.send(profilePublic(result.rows[0] as Record<string, unknown>));
+    const pub = profilePublic(result.rows[0] as Record<string, unknown>);
+    const refreshedToken = tokenFor(
+      app,
+      {
+        id: userId(request),
+        email: (request as UserRequest).user.email,
+        displayName: pub.displayName,
+        mathLevel: pub.mathLevel,
+        secondLanguage: pub.secondLanguage,
+        firstExamDate: pub.firstExamDate,
+        targetPercentage: pub.targetPercentage,
+        dailyGoalHours: pub.dailyGoalHours,
+      },
+      config.JWT_EXPIRES_IN,
+    );
+    setSessionCookie(request, reply, refreshedToken);
+    return reply.send(pub);
   });
 
-  app.get("/api/v1/chapters", { preHandler: [app.authenticate] }, async (request, reply) => {
-    const query = z.object({ subjectId: z.string().optional(), dueOnly: booleanQuerySchema.optional() }).parse(request.query);
+  app.get("/api/v1/chapters", async (request, reply) => {
+    const query = z.object({
+      subjectId: z.string().optional(),
+      dueOnly: booleanQuerySchema.optional(),
+      secondLanguage: z.enum(languageIds).optional(),
+      mathLevel: z.enum(["Standard", "Basic"]).optional(),
+    }).parse(request.query);
     const dueOnly = query.dueOnly ?? false;
-    const profile = await getProfile(pool, userId(request));
-    const selected = getSelectedSubjectIds(String(profile.second_language));
-    if (query.subjectId && !selected.includes(query.subjectId)) {
+    const { uid, profile } = await resolveOptionalProfile(request, {
+      secondLanguage: query.secondLanguage,
+      mathLevel: query.mathLevel,
+    });
+    const effectiveUid = uid ?? "00000000-0000-0000-0000-000000000000";
+    const selected = getSelectedSubjectIds(query.secondLanguage ?? String(profile.second_language));
+    if (query.subjectId && !selected.includes(query.subjectId) && !getSubject(query.subjectId)) {
       throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Subject is not selected on this profile.");
     }
-    const values: unknown[] = [userId(request), selected, String(profile.math_level)];
+    const effectiveSelected =
+      query.subjectId && !selected.includes(query.subjectId) ? [...selected, query.subjectId] : selected;
+    const values: unknown[] = [
+      effectiveUid,
+      effectiveSelected,
+      query.mathLevel ?? String(profile.math_level),
+    ];
     let filter = "c.subject_id = ANY($2::text[])";
     if (query.subjectId) {
       values.push(query.subjectId);
@@ -1326,7 +1558,7 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
   });
 
   // Uploaded PYQ Archive Browser (all uploaded files indexed by Subject, Section, Chapter, and CBSE Question Type)
-  app.get("/api/v1/pyq-archive", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get("/api/v1/pyq-archive", async (request, reply) => {
     const query = z.object({
       subjectId: z.string().optional(),
       chapterId: z.string().optional(),
@@ -1337,14 +1569,22 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       marks: z.coerce.number().int().min(1).max(6).optional(),
       search: z.string().trim().max(120).optional(),
       includeInTextFacts: booleanQuerySchema.optional(),
+      secondLanguage: z.enum(languageIds).optional(),
       limit: z.coerce.number().int().min(1).max(60).default(20),
       offset: z.coerce.number().int().min(0).default(0),
     }).parse(request.query);
-    const profile = await getProfile(pool, userId(request));
-    const selected = getSelectedSubjectIds(String(profile.second_language));
-    if (query.subjectId && !selected.includes(query.subjectId)) {
-      throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Subject is not selected on this profile.");
+    const { profile } = await resolveOptionalProfile(request, {
+      secondLanguage: query.secondLanguage,
+    });
+    const effectiveLang = query.secondLanguage ?? String(profile.second_language);
+    const selected = getSelectedSubjectIds(effectiveLang);
+    if (query.subjectId && !selected.includes(query.subjectId) && !getSubject(query.subjectId)) {
+      throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Unsupported CBSE Class 10 subject.");
     }
+    const effectiveAllowed =
+      query.subjectId && !selected.includes(query.subjectId)
+        ? Array.from(new Set([...selected, query.subjectId]))
+        : selected;
     const parsedChapterIds = query.chapterIds
       ? query.chapterIds.split(",").map((s) => s.trim()).filter(Boolean)
       : undefined;
@@ -1358,7 +1598,7 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       : undefined;
 
     const result = await queryUploadedPyqs({
-      allowedSubjects: selected,
+      allowedSubjects: effectiveAllowed,
       subjectId: query.subjectId,
       chapterId: query.chapterId,
       chapterIds: parsedChapterIds,
@@ -1375,18 +1615,22 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
   });
 
   // Custom Configurable PYQ Quiz Builder (pulls exact question-type counts from ALL uploaded PYQs)
-  app.post("/api/v1/quiz/custom", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post("/api/v1/quiz/custom", async (request, reply) => {
     const body = customPyqQuizSchema.parse(request.body);
-    const profile = await getProfile(pool, userId(request));
-    const selected = getSelectedSubjectIds(String(profile.second_language));
-    requireProfileSubject(body.subjectId, String(profile.second_language));
+    const { profile } = await resolveOptionalProfile(request, body.profileContext);
+    const effectiveLang = body.profileContext?.secondLanguage ?? String(profile.second_language);
+    const selected = getSelectedSubjectIds(effectiveLang);
+    if (!getSubject(body.subjectId)) {
+      throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Unsupported CBSE Class 10 subject.");
+    }
+    const allowed = selected.includes(body.subjectId) ? selected : [...selected, body.subjectId];
     requireChapterForSubject(body.chapterId, body.subjectId);
     for (const cid of body.chapterIds ?? []) {
       requireChapterForSubject(cid, body.subjectId);
     }
 
     const result = await buildCustomUploadedQuiz({
-      allowedSubjects: selected,
+      allowedSubjects: allowed,
       subjectId: body.subjectId,
       chapterId: body.chapterId,
       chapterIds: body.chapterIds,
@@ -1406,19 +1650,26 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
   });
 
   // Official CBSE 80-Mark Board Paper Filled with Uploaded PYQs (strictly per CBSE guidelines)
-  app.post("/api/v1/quiz/board-paper-pyqs", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post("/api/v1/quiz/board-paper-pyqs", async (request, reply) => {
     const body = boardPaperPyqSchema.parse(request.body);
-    const profile = await getProfile(pool, userId(request));
-    const selected = getSelectedSubjectIds(String(profile.second_language));
-    requireProfileSubject(body.subjectId, String(profile.second_language));
+    const { profile } = await resolveOptionalProfile(request, body.profileContext);
+    const effectiveLang = body.profileContext?.secondLanguage ?? String(profile.second_language);
+    const selected = getSelectedSubjectIds(effectiveLang);
+    if (!getSubject(body.subjectId)) {
+      throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Unsupported CBSE Class 10 subject.");
+    }
+    const allowed = selected.includes(body.subjectId) ? selected : [...selected, body.subjectId];
     for (const cid of body.chapterIds ?? []) {
       requireChapterForSubject(cid, body.subjectId);
     }
 
     const paper = await buildBoardPaperFromPyqs({
-      allowedSubjects: selected,
+      allowedSubjects: allowed,
       subjectId: body.subjectId,
-      mathLevel: String(profile.math_level) === "Basic" ? "Basic" : "Standard",
+      mathLevel:
+        (body.profileContext?.mathLevel ?? String(profile.math_level)) === "Basic"
+          ? "Basic"
+          : "Standard",
       chapterIds: body.chapterIds,
       includeInTextFacts: body.subjectId === "sst" ? body.includeInTextFacts : true,
     });
@@ -1428,12 +1679,13 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
 
   // AI CBSE Class 10 Quiz & Full Paper Generator (server-side @google/genai gemini-4-hydrogen)
   app.post("/api/v1/quiz/ai-generate", {
-    preHandler: [app.authenticate],
-    config: { rateLimit: { max: 12, timeWindow: "1 minute" } },
+    config: { rateLimit: { max: 16, timeWindow: "1 minute" } },
   }, async (request, reply) => {
     const body = aiQuizGenerateSchema.parse(request.body);
-    const profile = await getProfile(pool, userId(request));
-    requireProfileSubject(body.subjectId, String(profile.second_language));
+    const { profile } = await resolveOptionalProfile(request, body.profileContext);
+    if (!getSubject(body.subjectId)) {
+      throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Unsupported CBSE Class 10 subject.");
+    }
     requireChapterForSubject(body.chapterId, body.subjectId);
     for (const cid of body.chapterIds ?? []) {
       requireChapterForSubject(cid, body.subjectId);
@@ -1445,8 +1697,12 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       chapterIds: body.chapterIds,
       languageSection: body.languageSection,
       languageSections: body.languageSections,
-      mathLevel: String(profile.math_level) === "Basic" ? "Basic" : "Standard",
-      mode: body.mode,
+      mathLevel:
+        (body.profileContext?.mathLevel ?? String(profile.math_level)) === "Basic"
+          ? "Basic"
+          : "Standard",
+      mode: body.exactBoardStructure ? "paper" : body.mode,
+      exactBoardStructure: body.exactBoardStructure,
       difficulty: body.difficulty,
       includeInTextFacts: body.subjectId === "sst" ? body.includeInTextFacts : true,
       counts: body.counts,
@@ -1456,22 +1712,28 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
   });
 
   // CBSE SQPs, Board Papers, Marking Schemes & Practice Papers Tracker
-  app.get("/api/v1/papers", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get("/api/v1/papers", async (request, reply) => {
     const query = z.object({
       subjectId: z.string().optional(),
       category: z.enum(["Board Paper", "Sample Paper (SQP)", "Marking Scheme", "Practice Paper"]).optional(),
       status: paperStatusSchema.optional(),
+      secondLanguage: z.enum(languageIds).optional(),
+      mathLevel: z.enum(["Standard", "Basic"]).optional(),
     }).parse(request.query);
-    const uid = userId(request);
-    const profile = await getProfile(pool, uid);
-    const selected = getSelectedSubjectIds(String(profile.second_language));
-    const mathLevel = String(profile.math_level) === "Basic" ? "Basic" : "Standard";
+    const { uid, profile } = await resolveOptionalProfile(request, {
+      secondLanguage: query.secondLanguage,
+      mathLevel: query.mathLevel,
+    });
+    const selected = getSelectedSubjectIds(query.secondLanguage ?? String(profile.second_language));
+    const mathLevel =
+      (query.mathLevel ?? String(profile.math_level)) === "Basic" ? "Basic" : "Standard";
 
     const catalogPapers = getPapersForProfile(selected, mathLevel);
-    const progressRes = await pool.query(
-      "SELECT paper_id, status, notes, updated_at FROM paper_progress WHERE user_id = $1",
-      [uid],
-    );
+    const progressRes = uid
+      ? await pool
+          .query("SELECT paper_id, status, notes, updated_at FROM paper_progress WHERE user_id = $1", [uid])
+          .catch(() => ({ rows: [] as Record<string, unknown>[] }))
+      : { rows: [] as Record<string, unknown>[] };
     const progressMap = new Map(
       progressRes.rows.map((r) => [String(r.paper_id), { status: String(r.status), notes: String(r.notes ?? ""), updatedAt: r.updated_at }]),
     );
@@ -1524,13 +1786,18 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
 
   // CBSE Class 10 AI Tutor Chatbot (strictly server-side @google/genai gemini-4-hydrogen)
   app.post("/api/v1/tutor/chat", {
-    preHandler: [app.authenticate],
-    config: { rateLimit: { max: 24, timeWindow: "1 minute" } },
+    config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
   }, async (request, reply) => {
     const input = tutorChatSchema.parse(request.body);
-    const id = userId(request);
-    const profile = await getProfile(pool, id);
-    const result = await runCbseTutorChat(pool, id, profile, input);
+    const { uid, profile } = await resolveOptionalProfile(request, input.profileContext);
+    const effectiveProfile = {
+      ...profile,
+      ...(input.profileContext?.displayName ? { display_name: input.profileContext.displayName } : {}),
+      ...(input.profileContext?.mathLevel ? { math_level: input.profileContext.mathLevel } : {}),
+      ...(input.profileContext?.secondLanguage ? { second_language: input.profileContext.secondLanguage } : {}),
+      ...(input.profileContext?.targetPercentage ? { target_percentage: input.profileContext.targetPercentage } : {}),
+    };
+    const result = await runCbseTutorChat(pool, uid ?? "00000000-0000-0000-0000-000000000000", effectiveProfile, input);
     return reply.send(result);
   });
 
@@ -1671,11 +1938,11 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
     const pyqRatio = Number(pyqs.total ?? 1) > 0 ? Number(pyqs.solved ?? 0) / Number(pyqs.total ?? 1) : 0;
     const projectedScore = Math.min(99, Math.max(45, Math.round(18 + 80 * (0.35 * syllabusRatio + 0.30 * pyqRatio + 0.35 * accuracyRatio))));
 
-    const firstExamDate = toIsoDate(profile.first_exam_date) ?? defaultFirstExamDate();
-    const daysToBoards = Math.max(
-      0,
-      Math.ceil((new Date(`${firstExamDate}T00:00:00Z`).getTime() - Date.now()) / 86_400_000),
-    );
+    const firstExamDate = normalizeFirstExamDate(toIsoDate(profile.first_exam_date));
+    const nowUtc = new Date();
+    const todayUtcMidnight = Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate());
+    const examUtcMidnight = new Date(`${firstExamDate}T00:00:00Z`).getTime();
+    const daysToBoards = Math.max(0, Math.round((examUtcMidnight - todayUtcMidnight) / 86_400_000));
 
     return reply.send({
       profile: profilePublic(profile),
@@ -1885,7 +2152,23 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
 
     const refreshed = await getProfile(pool, uid);
     await seedUserPyqs(pool, uid, String(refreshed.second_language), String(refreshed.math_level) as "Standard" | "Basic");
-    return reply.send({ restored: true, profile: profilePublic(refreshed) });
+    const pub = profilePublic(refreshed);
+    const refreshedToken = tokenFor(
+      app,
+      {
+        id: uid,
+        email: (request as UserRequest).user.email,
+        displayName: pub.displayName,
+        mathLevel: pub.mathLevel,
+        secondLanguage: pub.secondLanguage,
+        firstExamDate: pub.firstExamDate,
+        targetPercentage: pub.targetPercentage,
+        dailyGoalHours: pub.dailyGoalHours,
+      },
+      config.JWT_EXPIRES_IN,
+    );
+    setSessionCookie(request, reply, refreshedToken);
+    return reply.send({ restored: true, profile: pub });
   });
 
   app.get("/api/v1/calendar.ics", { preHandler: [app.authenticate] }, async (request, reply) => {

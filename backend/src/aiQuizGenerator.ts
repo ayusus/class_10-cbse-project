@@ -1,6 +1,10 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { catalog, getChapter, getSubject } from "./catalog.js";
-import { getAllowedQuestionTypes, subjectAllowsAssertionReasoning } from "./cbseBlueprints.js";
+import {
+  getAllowedQuestionTypes,
+  getBoardPaperBlueprint,
+  subjectAllowsAssertionReasoning,
+} from "./cbseBlueprints.js";
 import {
   findRelevantArchivePyqs,
   type LanguageSectionKey,
@@ -15,6 +19,7 @@ export type AiQuizRequest = {
   languageSections?: LanguageSectionKey[] | undefined;
   mathLevel: "Standard" | "Basic";
   mode: "quiz" | "paper";
+  exactBoardStructure?: boolean | undefined;
   difficulty: "NCERT Direct" | "Board Standard" | "High Competency";
   includeInTextFacts: boolean;
   counts: Partial<Record<QuestionTypeKey, number>>;
@@ -47,12 +52,17 @@ export type AiGeneratedPaperResponse = {
 };
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = (
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.API_KEY ||
+    ""
+  ).trim();
   if (!apiKey) {
     const err = new Error(
-      "GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to generate AI CBSE quizzes and papers.",
+      "GEMINI_API_KEY is not configured on this server. Add GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables) and restart/redeploy to generate AI CBSE quizzes and papers.",
     );
-    (err as Error & { statusCode?: number; code?: string }).statusCode = 503;
+    (err as Error & { statusCode?: number; code?: string }).statusCode = 422;
     (err as Error & { statusCode?: number; code?: string }).code = "AI_NOT_CONFIGURED";
     throw err;
   }
@@ -64,6 +74,50 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const e = err as { status?: number; statusCode?: number; message?: string };
+      const status = e?.status ?? e?.statusCode ?? 0;
+      const msg = String(e?.message ?? "").toLowerCase();
+      const transient =
+        status === 429 ||
+        status === 500 ||
+        status === 502 ||
+        status === 503 ||
+        status === 504 ||
+        msg.includes("rate limit") ||
+        msg.includes("overloaded") ||
+        msg.includes("temporarily unavailable") ||
+        msg.includes("fetch failed");
+      if (attempt < maxAttempts && transient) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * Math.pow(2, attempt - 1)));
+        continue;
+      }
+      const wrapped = new Error(
+        status === 429
+          ? "AI quiz generator is busy right now. Please try again in a few seconds."
+          : status === 401 || status === 403 || msg.includes("api key")
+            ? "The server's GEMINI_API_KEY appears invalid or restricted. Verify GEMINI_API_KEY in Settings > Secrets or Vercel Environment Variables."
+            : "AI quiz generation had a brief connection hiccup. Please try again.",
+      ) as Error & { statusCode?: number; code?: string };
+      wrapped.statusCode = status === 429 ? 429 : status === 401 || status === 403 || msg.includes("api key") ? 422 : 500;
+      wrapped.code =
+        status === 429
+          ? "AI_RATE_LIMITED"
+          : status === 401 || status === 403 || msg.includes("api key")
+            ? "AI_AUTH_INVALID"
+            : "AI_UPSTREAM_ERROR";
+      throw wrapped;
+    }
+  }
+  throw lastError;
 }
 
 function marksForType(type: QuestionTypeKey): 1 | 2 | 3 | 4 | 5 | 6 {
@@ -115,20 +169,31 @@ export async function generateAiCbseQuiz(input: AiQuizRequest): Promise<AiGenera
 
   const allowedTypes = getAllowedQuestionTypes(input.subjectId);
   const allowsAR = subjectAllowsAssertionReasoning(input.subjectId);
+  const boardBlueprint = input.exactBoardStructure ? getBoardPaperBlueprint(input.subjectId) : null;
 
   const blueprintLines: string[] = [];
   let requestedTotal = 0;
 
-  for (const qType of allowedTypes) {
-    const count = Number(input.counts[qType] ?? 0);
-    if (count > 0) {
-      requestedTotal += count;
-      blueprintLines.push(`- ${count} × ${qType} (${marksForType(qType)} mark${marksForType(qType) > 1 ? "s" : ""} each)`);
+  if (boardBlueprint) {
+    for (const slot of boardBlueprint.sections) {
+      requestedTotal += slot.count;
+      const langNote = slot.languageSection ? ` [${slot.languageSection}]` : "";
+      blueprintLines.push(
+        `- ${slot.sectionTitle}: ${slot.count} × ${slot.questionType}${langNote} (${slot.marksPerQuestion} mark${slot.marksPerQuestion > 1 ? "s" : ""} each) — ${slot.sectionInstruction}`,
+      );
+    }
+  } else {
+    for (const qType of allowedTypes) {
+      const count = Number(input.counts[qType] ?? 0);
+      if (count > 0) {
+        requestedTotal += count;
+        blueprintLines.push(`- ${count} × ${qType} (${marksForType(qType)} mark${marksForType(qType) > 1 ? "s" : ""} each)`);
+      }
     }
   }
 
-  if (requestedTotal === 0 || requestedTotal > 40) {
-    const err = new Error("Select between 1 and 40 total questions from the CBSE-allowed question types for this subject.");
+  if (requestedTotal === 0 || requestedTotal > 50) {
+    const err = new Error("Select between 1 and 50 total questions from the CBSE-allowed question types for this subject.");
     (err as Error & { statusCode?: number; code?: string }).statusCode = 400;
     (err as Error & { statusCode?: number; code?: string }).code = "INVALID_QUESTION_COUNT";
     throw err;
@@ -199,12 +264,19 @@ export async function generateAiCbseQuiz(input: AiQuizRequest): Promise<AiGenera
       ? `- Language Sections Selected: ${selectedLanguageSections.join(", ")}`
       : "";
 
-  const prompt = `Generate a ${input.mode === "paper" ? "structured CBSE Class 10 Question Paper" : "targeted CBSE Class 10 Practice Quiz"} for:
+  const exactStructureDirective = boardBlueprint
+    ? `\nEXACT OFFICIAL CBSE 80-MARK BOARD PAPER STRUCTURE REQUIRED:
+- You MUST follow the EXACT section titles, section order, marks per question, and counts above totaling 80 Marks.
+- Set each question's \`sectionLabel\` to its exact section title (e.g., "Section A — Multiple Choice Questions", "Section B — Very Short Answer", etc.).
+- Include official general instructions: ${boardBlueprint.generalInstructions.join(" | ")}`
+    : "";
+
+  const prompt = `Generate a ${input.mode === "paper" || input.exactBoardStructure ? "structured CBSE Class 10 Board Question Paper" : "targeted CBSE Class 10 Practice Quiz"} for:
 - Subject: ${subjectLabel}
 ${sectionScopeLine}
 ${chapterScopeLine}
 - Difficulty Level: ${input.difficulty}
-${sstDirective}
+${sstDirective}${exactStructureDirective}
 
 EXACT QUESTION BLUEPRINT (YOU MUST GENERATE THIS EXACT COUNT AND TYPE MIX):
 ${blueprintLines.join("\n")}
@@ -229,10 +301,11 @@ ${deletedTopics || "None."}
 SAMPLE AUTHENTIC CBSE PYQ STYLE REFERENCE:
 ${sampleContext || "Standard CBSE board phrasing."}`;
 
-  const response = await ai.models.generateContent({
-    model: "gemini-4-hydrogen",
-    contents: prompt,
-    config: {
+  const response = await generateWithRetry(() =>
+    ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: prompt,
+      config: {
       systemInstruction:
         "You are a Senior CBSE Class 10 Board Paper Setter and Chief Examiner. Return strictly valid JSON matching the schema with authentic CBSE phrasing, step-marking schemes, and zero out-of-syllabus content.",
       responseMimeType: "application/json",
@@ -288,12 +361,13 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
         required: ["title", "generalInstructions", "questions"],
       },
     },
-  });
+  }),
+  );
 
   const rawText = (response.text ?? "").trim();
   if (!rawText) {
     const err = new Error("The AI Paper Generator returned an empty response. Please try again.");
-    (err as Error & { statusCode?: number; code?: string }).statusCode = 502;
+    (err as Error & { statusCode?: number; code?: string }).statusCode = 500;
     (err as Error & { statusCode?: number; code?: string }).code = "AI_EMPTY_RESPONSE";
     throw err;
   }
@@ -307,7 +381,7 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
     parsed = JSON.parse(rawText);
   } catch {
     const err = new Error("Failed to parse the generated CBSE quiz. Please try generating again.");
-    (err as Error & { statusCode?: number; code?: string }).statusCode = 502;
+    (err as Error & { statusCode?: number; code?: string }).statusCode = 500;
     (err as Error & { statusCode?: number; code?: string }).code = "AI_INVALID_JSON";
     throw err;
   }
@@ -315,7 +389,7 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
   const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
   if (rawQuestions.length === 0) {
     const err = new Error("No questions were generated. Please adjust your selection and try again.");
-    (err as Error & { statusCode?: number; code?: string }).statusCode = 502;
+    (err as Error & { statusCode?: number; code?: string }).statusCode = 500;
     (err as Error & { statusCode?: number; code?: string }).code = "AI_EMPTY_RESPONSE";
     throw err;
   }

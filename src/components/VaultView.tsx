@@ -126,6 +126,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
     api
       .getPyqArchive({
         subjectId: effectivePyqSubject,
+        secondLanguage: profile.secondLanguage,
         chapterId: pyqChapterId || undefined,
         languageSection: isLanguagePyq && pyqSection ? pyqSection : undefined,
         questionType: pyqType || undefined,
@@ -154,6 +155,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   }, [
     subTab,
     effectivePyqSubject,
+    profile.secondLanguage,
     pyqChapterId,
     isLanguagePyq,
     pyqSection,

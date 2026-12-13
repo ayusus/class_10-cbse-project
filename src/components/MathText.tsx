@@ -2,7 +2,7 @@ import katex from "katex";
 import React from "react";
 
 interface MathTextProps {
-  text: string;
+  text?: string | null;
   className?: string;
 }
 
@@ -12,6 +12,7 @@ type Segment =
   | { type: "bold"; content: string };
 
 function tokenizeInline(line: string): Segment[] {
+  if (!line) return [];
   const segments: Segment[] = [];
   // Matches $$...$$, $...$, or **...**
   const regex = /(\$\$[\s\S]+?\$\$|\$(?:\\.|[^$\n])+?\$|\*\*[^*\n]+?\*\*)/g;
@@ -53,7 +54,11 @@ function renderKatexSafe(tex: string, displayMode: boolean): string | null {
 }
 
 export const MathText: React.FC<MathTextProps> = ({ text, className = "" }) => {
-  const lines = text.split("\n");
+  const safeText = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (!safeText) {
+    return null;
+  }
+  const lines = safeText.split("\n");
 
   return (
     <div className={`space-y-1.5 ${className}`}>

@@ -1,5 +1,6 @@
 import { Check, Pause, Play, RotateCcw } from "lucide-react";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import { computeDaysToBoards } from "@/lib/boardDate";
 import {
   formatSubjectLabel,
   type ChapterRow,
@@ -71,7 +72,11 @@ export const StudyTimerSidebar: React.FC<StudyTimerSidebarProps> = ({
 
   const projectedScore = overview?.projectedScore ?? 0;
   const targetGap = Math.max(0, profile.targetPercentage - projectedScore);
-  const daysToBoards = overview?.daysToBoards ?? 0;
+  const boardCountdown = useMemo(
+    () => computeDaysToBoards(profile.firstExamDate),
+    [profile.firstExamDate],
+  );
+  const daysToBoards = boardCountdown.days;
 
   const applyCustomMinutes = (e: React.FormEvent) => {
     e.preventDefault();

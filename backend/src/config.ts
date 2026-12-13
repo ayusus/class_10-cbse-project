@@ -1,11 +1,31 @@
 import "dotenv/config";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 
 function getOrCreatePersistentFallbackSecret(): string {
+  // On Vercel serverless, each container has an isolated /tmp directory.
+  // Derive a deterministic deployment-scoped fallback secret when JWT_SECRET env var
+  // is not explicitly configured so every serverless instance verifies the same session tokens.
+  if (
+    process.env.VERCEL ||
+    process.env.VERCEL_ENV ||
+    process.env.VERCEL_URL ||
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ) {
+    const scope =
+      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+      process.env.VERCEL_PROJECT_ID ||
+      process.env.VERCEL_GIT_REPO_SLUG ||
+      process.env.VERCEL_URL ||
+      "cbse-class10-board-prep-vercel";
+    return createHash("sha256")
+      .update(`cbse-class10-board-prep::v1::${scope}`)
+      .digest("hex");
+  }
+
   const uid = typeof process.getuid === "function" ? process.getuid() : "local";
   const secretPath = path.join(os.tmpdir(), `cbse-prep-jwt-${uid}.secret`);
   try {
@@ -19,7 +39,9 @@ function getOrCreatePersistentFallbackSecret(): string {
     fs.writeFileSync(secretPath, generated, { mode: 0o600 });
     return generated;
   } catch {
-    return randomBytes(32).toString("hex");
+    return createHash("sha256")
+      .update("cbse-class10-board-prep::local-fallback-v1")
+      .digest("hex");
   }
 }
 

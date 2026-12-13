@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+import { computeDaysToBoards } from "@/lib/boardDate";
 import {
   dbToUiConfidence,
   formatSubjectLabel,
@@ -321,7 +322,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
     solvablePapersAll.filter((p) => p.status === "Solved" || p.status === "Done").length;
   const papersTotal = overview?.papers?.total ?? solvablePapersAll.length;
   const pyqBankTotal = overview?.questions.total ?? 0;
-  const daysToBoards = overview?.daysToBoards ?? 0;
+  const boardCountdown = useMemo(
+    () => computeDaysToBoards(profile.firstExamDate),
+    [profile.firstExamDate],
+  );
+  const daysToBoards = boardCountdown.days;
   const projectedScore = overview?.projectedScore ?? 0;
   const topWeak = overview?.topWeakChapters ?? [];
 
@@ -370,7 +375,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             {daysToBoards}
           </div>
           <div className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            {profile.firstExamDate ?? "Feb 15"} start
+            {boardCountdown.formattedDate} start
           </div>
         </div>
 

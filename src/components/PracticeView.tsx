@@ -221,6 +221,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [source, setSource] = useState<BuilderSource>("uploaded");
   const [subjectId, setSubjectId] = useState<string>(activeSubjects[1] ?? activeSubjects[0] ?? "math");
 
+  // Syllabus scope: explicit Full Syllabus vs Pick Specific Topics
+  const [syllabusScope, setSyllabusScope] = useState<"full" | "custom">("full");
   // Multi-topic selection list (adds individual chapters/topics up into a list)
   const [selectedChapterIds, setSelectedChapterIds] = useState<string[]>([]);
   // Active tab for segregating Language topics into Paragraph / Writing / Grammar / Literature
@@ -233,6 +235,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   // AI-specific options
   const [aiOutputMode, setAiOutputMode] = useState<"quiz" | "paper">("quiz");
+  const [aiExactBoardPaper, setAiExactBoardPaper] = useState<boolean>(false);
   const [aiDifficulty, setAiDifficulty] = useState<"NCERT Direct" | "Board Standard" | "High Competency">("Board Standard");
 
   // SST-only option: include NCERT in-text definitions & extra facts
@@ -324,10 +327,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     [selectedChapterIds, chapterById],
   );
 
+  const effectiveChapterIds = syllabusScope === "full" ? [] : selectedChapterIds;
+
   // Reset counts strictly to CBSE-allowed types when subject changes
   const handleSelectSubject = (newSubj: string) => {
     setSubjectId(newSubj);
     setSelectedChapterIds([]);
+    setSyllabusScope("full");
     setTopicFilterText("");
     setActiveLangTab("Unseen Comprehension");
     setCounts(defaultCountsForSubject(newSubj));
@@ -335,12 +341,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   };
 
   const toggleTopicSelection = (cid: string) => {
+    setSyllabusScope("custom");
     setSelectedChapterIds((prev) =>
       prev.includes(cid) ? prev.filter((id) => id !== cid) : [...prev, cid],
     );
   };
 
   const addAllVisibleTopics = () => {
+    setSyllabusScope("custom");
     const idsToAdd = visiblePickerChapters.map((c) => c.id);
     setSelectedChapterIds((prev) => Array.from(new Set([...prev, ...idsToAdd])));
   };
@@ -352,8 +360,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     api
       .getPyqArchive({
         subjectId: effectiveSubject,
-        chapterIds: selectedChapterIds.length > 0 ? selectedChapterIds : undefined,
+        chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
         includeInTextFacts: isSst ? sstIncludeInTextFacts : undefined,
+        secondLanguage: profile.secondLanguage,
         limit: 1,
         offset: 0,
       })
@@ -369,9 +378,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     return () => {
       active = false;
     };
-  }, [effectiveSubject, selectedChapterIds, isSst, sstIncludeInTextFacts]);
+  }, [effectiveSubject, effectiveChapterIds, isSst, sstIncludeInTextFacts, profile.secondLanguage]);
 
-  // Apply external launch config (from Today / Syllabus / Material)
+  // Apply external launch config (from Today / Syllabus / Material / Archive)
   useEffect(() => {
     if (!launchConfig) return;
     if (launchConfig.subjectId && activeSubjects.includes(launchConfig.subjectId)) {
@@ -383,10 +392,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
     if (launchConfig.chapterIds && launchConfig.chapterIds.length > 0) {
       setSelectedChapterIds(launchConfig.chapterIds);
+      setSyllabusScope("custom");
     } else if (launchConfig.chapterId) {
       setSelectedChapterIds([launchConfig.chapterId]);
+      setSyllabusScope("custom");
     } else {
       setSelectedChapterIds([]);
+      setSyllabusScope("full");
     }
     if (launchConfig.mode === "ai") setSource("ai");
     else if (launchConfig.mode === "board_pyq" || launchConfig.mode === "board") setSource("board_pyq");
@@ -452,7 +464,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   const startSession = async () => {
     setBuilderError(null);
-    if (source !== "board_pyq" && totalSelectedQuestions === 0) {
+    const usingExactStructure = source === "board_pyq" || (source === "ai" && aiExactBoardPaper);
+    if (!usingExactStructure && totalSelectedQuestions === 0) {
       setBuilderError("Choose at least 1 question across the CBSE question types below.");
       return;
     }
@@ -464,21 +477,29 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       if (n > 0) cleanCounts[qt] = n;
     }
 
+    const profileContext = {
+      displayName: profile.displayName,
+      mathLevel: profile.mathLevel,
+      secondLanguage: profile.secondLanguage,
+      targetPercentage: profile.targetPercentage,
+    };
+
     setGenerating(true);
     try {
       if (source === "board_pyq") {
         const res: BoardPaperPyqResponse = await api.generateBoardPaperFromPyqs({
           subjectId: effectiveSubject,
-          chapterIds: selectedChapterIds.length > 0 ? selectedChapterIds : undefined,
+          chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
           includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
+          profileContext,
         });
         if (res.questions.length === 0) {
           setBuilderError(
-            "No uploaded PYQs matched the selected topics for a board paper. Clear the topic filter to generate a full-syllabus 80-mark PYQ Board Paper.",
+            "No uploaded PYQs matched the selected topics for a board paper. Switch to Full Syllabus to generate a complete 80-mark PYQ Board Paper.",
           );
           return;
         }
-        const items: ActiveQuizItem[] = res.questions.map((q) => ({
+        const items: ActiveQuizItem[] = (res.questions ?? []).map((q) => ({
           id: q.id,
           subjectId: q.subjectId,
           chapterId: q.chapterId,
@@ -490,12 +511,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           sectionTitle: q.sectionTitle,
           sectionInstruction: q.sectionInstruction,
           questionNumber: q.questionNumber,
-          passage: q.passage,
-          prompt: q.prompt,
-          options: q.options,
+          passage: typeof q.passage === "string" ? q.passage : undefined,
+          prompt: String(q.prompt ?? ""),
+          options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
           correctIndex: q.correctIndex ?? null,
-          answer: q.answer,
-          markingScheme: q.markingScheme ?? [],
+          answer: typeof q.answer === "string" ? q.answer : undefined,
+          markingScheme: Array.isArray(q.markingScheme)
+            ? q.markingScheme.map((s) => String(s ?? ""))
+            : [],
         }));
         setQuizTitle(res.title);
         setPaperSubtitle(
@@ -522,12 +545,20 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       } else if (source === "ai") {
         const res: AiGeneratedPaperResponse = await api.generateAiQuiz({
           subjectId: effectiveSubject,
-          chapterIds: selectedChapterIds.length > 0 ? selectedChapterIds : undefined,
-          mode: aiOutputMode,
+          chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
+          mode: aiExactBoardPaper ? "paper" : aiOutputMode,
+          exactBoardStructure: aiExactBoardPaper,
           difficulty: aiDifficulty,
           includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
-          counts: cleanCounts,
+          counts: aiExactBoardPaper ? {} : cleanCounts,
+          profileContext,
         });
+        if (!Array.isArray(res?.questions) || res.questions.length === 0) {
+          setBuilderError(
+            "AI quiz generation returned no questions. Please check GEMINI_API_KEY configuration and try again.",
+          );
+          return;
+        }
         const items: ActiveQuizItem[] = res.questions.map((q, idx) => ({
           id: q.id,
           subjectId: q.subjectId,
@@ -539,20 +570,30 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           sectionCode: q.sectionLabel,
           sectionTitle: q.sectionLabel,
           questionNumber: idx + 1,
-          passage: q.passage,
-          prompt: q.prompt,
-          options: q.options,
+          passage: typeof q.passage === "string" ? q.passage : undefined,
+          prompt: String(q.prompt ?? ""),
+          options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
           correctIndex: q.correctIndex,
-          answer: q.answer,
-          markingScheme: q.markingScheme,
+          answer: typeof q.answer === "string" ? q.answer : undefined,
+          markingScheme: Array.isArray(q.markingScheme)
+            ? q.markingScheme.map((s) => String(s ?? ""))
+            : [],
           guidelineNote: q.cbseGuidelineNote,
         }));
-        setQuizTitle(res.title);
-        setPaperSubtitle(`CBSE Class 10 · AI Generated (${aiDifficulty})`);
-        setPaperMaxMarks(res.totalMarks);
-        setPaperInstructions(res.generalInstructions);
+        const computedMarks =
+          typeof res.totalMarks === "number" && Number.isFinite(res.totalMarks)
+            ? res.totalMarks
+            : items.reduce((sum, item) => sum + Number(item.marks || 0), 0);
+        setQuizTitle(res.title || "CBSE Class 10 AI Practice");
+        setPaperSubtitle(
+          aiExactBoardPaper
+            ? `CBSE Class 10 Official 80-Mark Board Paper · AI Generated (${aiDifficulty})`
+            : `CBSE Class 10 · AI Generated (${aiDifficulty})`,
+        );
+        setPaperMaxMarks(computedMarks);
+        setPaperInstructions(Array.isArray(res.generalInstructions) ? res.generalInstructions : []);
         setQuizItems(items);
-        setViewStyle(aiOutputMode === "paper" ? "paper" : "interactive");
+        setViewStyle(aiExactBoardPaper || aiOutputMode === "paper" ? "paper" : "interactive");
         setRevealedPaperIds({});
         setCurrentIdx(0);
         setResults([]);
@@ -561,15 +602,17 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         setRevealed(false);
         setGraded(false);
         setLastGrade(null);
-        setBoardTimerRunning(false);
+        setBoardSecondsLeft(180 * 60);
+        setBoardTimerRunning(aiExactBoardPaper);
         questionStartRef.current = Date.now();
-        onNotify(`Generated ${items.length} CBSE-aligned questions (${res.totalMarks} marks).`);
+        onNotify(`Generated ${items.length} CBSE-aligned questions (${computedMarks} marks).`);
       } else {
         const res = await api.generateCustomPyqQuiz({
           subjectId: effectiveSubject,
-          chapterIds: selectedChapterIds.length > 0 ? selectedChapterIds : undefined,
+          chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
           includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
           counts: cleanCounts,
+          profileContext,
         });
         if (res.questions.length === 0) {
           setBuilderError(
@@ -577,7 +620,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           );
           return;
         }
-        const items: ActiveQuizItem[] = res.questions.map((q, idx) => ({
+        const items: ActiveQuizItem[] = (res.questions ?? []).map((q, idx) => ({
           id: q.id,
           subjectId: q.subjectId,
           chapterId: q.chapterId,
@@ -589,12 +632,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             ? LANGUAGE_SECTION_UI_LABELS[q.languageSection]
             : (q.subtopic || q.questionType),
           questionNumber: idx + 1,
-          passage: q.passage,
-          prompt: q.prompt,
-          options: q.options,
+          passage: typeof q.passage === "string" ? q.passage : undefined,
+          prompt: String(q.prompt ?? ""),
+          options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
           correctIndex: q.correctIndex ?? null,
-          answer: q.answer,
-          markingScheme: q.markingScheme ?? [],
+          answer: typeof q.answer === "string" ? q.answer : undefined,
+          markingScheme: Array.isArray(q.markingScheme)
+            ? q.markingScheme.map((s) => String(s ?? ""))
+            : [],
         }));
         const subjName = formatSubjectLabel(effectiveSubject, profile.mathLevel);
         setQuizTitle(`${subjName} — Custom PYQ Quiz`);
@@ -1410,166 +1455,223 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         </div>
 
-        {/* Step 2: Individual Multi-Topic List Picker (Segregated into Paragraph / Writing / Grammar / Literature for Languages) */}
+        {/* Step 2: Explicit Full Syllabus Toggle OR Pick Individual Topics */}
         <div className="pt-4 border-t border-[var(--border-hairline)] space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[17px] font-bold text-[var(--text-primary)]">
-                2. Select Individual Topics{" "}
-                <span className="text-[14px] font-normal text-[var(--text-muted)]">
-                  ({selectedChapterIds.length === 0 ? "Full Syllabus" : `${selectedChapterIds.length} added to list`})
-                </span>
+                2. Syllabus Scope
               </h2>
               <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-                {isLanguage
-                  ? "Browse Paragraph, Writing, Grammar, and Literature separately and click any topics to add them to your list."
-                  : "Click individual chapters below to add them up into your custom topic list (leave empty for Full Syllabus)."}
+                Choose Full Syllabus for a complete exam mix, or pick individual topics into a custom list.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+
+            <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] gap-1">
               <button
                 type="button"
-                onClick={addAllVisibleTopics}
-                className="min-h-[38px] px-3 rounded-lg bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[13px] font-semibold text-indigo-600 dark:text-indigo-400"
+                onClick={() => {
+                  setSyllabusScope("full");
+                  setSelectedChapterIds([]);
+                }}
+                className={`min-h-[40px] px-4 rounded-lg text-[14px] font-semibold transition-colors ${
+                  syllabusScope === "full"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
               >
-                + Add All {isLanguage ? `in ${LANGUAGE_SECTION_UI_LABELS[activeLangTab]}` : "Shown"}
+                Full Syllabus ({allSubjectChapters.length} topics)
               </button>
-              {selectedChapterIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedChapterIds([])}
-                  className="min-h-[38px] px-3 rounded-lg bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[13px] font-semibold text-[var(--text-muted)] hover:text-red-500"
-                >
-                  Clear List
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setSyllabusScope("custom")}
+                className={`min-h-[40px] px-4 rounded-lg text-[14px] font-semibold transition-colors ${
+                  syllabusScope === "custom"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Pick Specific Topics{selectedChapterIds.length > 0 ? ` (${selectedChapterIds.length})` : ""}
+              </button>
             </div>
           </div>
 
-          {/* Language 4-Section Segregation Tabs: Paragraph | Writing | Grammar | Literature */}
-          {isLanguage && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {LANGUAGE_SECTIONS.map((sec) => {
-                const active = activeLangTab === sec;
-                const secTopics = languageChaptersBySection[sec];
-                const selectedInSec = secTopics.filter((c) => selectedChapterIds.includes(c.id)).length;
-                return (
+          {syllabusScope === "full" ? (
+            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[15px] font-bold text-emerald-700 dark:text-emerald-300">
+                  Full Syllabus Selected — {formatSubjectLabel(effectiveSubject, profile.mathLevel)}
+                </div>
+                <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
+                  Drawing across all{" "}
+                  <strong className="font-mono-num text-[var(--text-primary)]">
+                    {allSubjectChapters.length}
+                  </strong>{" "}
+                  rationalised CBSE Class 10 chapters &amp; units (excluding deleted NCERT topics).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSyllabusScope("custom")}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[13px] font-semibold text-[var(--text-primary)]"
+              >
+                Pick Specific Chapters Instead
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[13px] text-[var(--text-muted)]">
+                  {isLanguage
+                    ? "Browse Paragraph, Writing, Grammar, and Literature separately and click any topics to add them to your list."
+                    : "Click individual chapters below to add them up into your custom topic list."}
+                </p>
+                <div className="flex items-center gap-2">
                   <button
-                    key={sec}
                     type="button"
-                    onClick={() => setActiveLangTab(sec)}
-                    className={`min-h-[44px] px-3.5 rounded-xl border text-[14px] font-semibold flex items-center justify-between gap-2 transition-colors ${
-                      active
-                        ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
-                        : "bg-[var(--bg-inset)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                    }`}
+                    onClick={addAllVisibleTopics}
+                    className="min-h-[38px] px-3 rounded-lg bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[13px] font-semibold text-indigo-600 dark:text-indigo-400"
                   >
-                    <span className="truncate">{LANGUAGE_SECTION_UI_LABELS[sec]}</span>
-                    <span
-                      className={`font-mono-num text-[12px] px-1.5 py-0.5 rounded-md ${
-                        active
-                          ? "bg-white/20 text-white"
-                          : selectedInSec > 0
-                            ? "bg-emerald-500/20 text-emerald-500"
-                            : "bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                    + Add All {isLanguage ? `in ${LANGUAGE_SECTION_UI_LABELS[activeLangTab]}` : "Shown"}
+                  </button>
+                  {selectedChapterIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedChapterIds([])}
+                      className="min-h-[38px] px-3 rounded-lg bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[13px] font-semibold text-[var(--text-muted)] hover:text-red-500"
+                    >
+                      Clear List
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Language 4-Section Segregation Tabs: Paragraph | Writing | Grammar | Literature */}
+              {isLanguage && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {LANGUAGE_SECTIONS.map((sec) => {
+                    const active = activeLangTab === sec;
+                    const secTopics = languageChaptersBySection[sec];
+                    const selectedInSec = secTopics.filter((c) => selectedChapterIds.includes(c.id)).length;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setActiveLangTab(sec)}
+                        className={`min-h-[44px] px-3.5 rounded-xl border text-[14px] font-semibold flex items-center justify-between gap-2 transition-colors ${
+                          active
+                            ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
+                            : "bg-[var(--bg-inset)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        <span className="truncate">{LANGUAGE_SECTION_UI_LABELS[sec]}</span>
+                        <span
+                          className={`font-mono-num text-[12px] px-1.5 py-0.5 rounded-md ${
+                            active
+                              ? "bg-white/20 text-white"
+                              : selectedInSec > 0
+                                ? "bg-emerald-500/20 text-emerald-500"
+                                : "bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {selectedInSec > 0 ? `${selectedInSec}/${secTopics.length}` : secTopics.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Optional quick filter for large topic lists */}
+              {!isLanguage && allSubjectChapters.length > 10 && (
+                <input
+                  type="text"
+                  value={topicFilterText}
+                  onChange={(e) => setTopicFilterText(e.target.value)}
+                  placeholder="Filter chapters by name or unit..."
+                  className="w-full sm:w-80 min-h-[42px] px-3.5 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+              )}
+
+              {/* Clickable Individual Topic Picker Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-1">
+                {visiblePickerChapters.map((ch) => {
+                  const isSelected = selectedChapterIds.includes(ch.id);
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => toggleTopicSelection(ch.id)}
+                      className={`min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors ${
+                        isSelected
+                          ? "bg-indigo-600/15 border-indigo-500 text-[var(--text-primary)]"
+                          : "bg-[var(--bg-inset)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                       }`}
                     >
-                      {selectedInSec > 0 ? `${selectedInSec}/${secTopics.length}` : secTopics.length}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Optional quick filter for large topic lists */}
-          {!isLanguage && allSubjectChapters.length > 10 && (
-            <input
-              type="text"
-              value={topicFilterText}
-              onChange={(e) => setTopicFilterText(e.target.value)}
-              placeholder="Filter chapters by name or unit..."
-              className="w-full sm:w-80 min-h-[42px] px-3.5 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
-          )}
-
-          {/* Clickable Individual Topic Picker Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-1">
-            {visiblePickerChapters.map((ch) => {
-              const isSelected = selectedChapterIds.includes(ch.id);
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => toggleTopicSelection(ch.id)}
-                  className={`min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors ${
-                    isSelected
-                      ? "bg-indigo-600/15 border-indigo-500 text-[var(--text-primary)]"
-                      : "bg-[var(--bg-inset)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-medium leading-snug truncate">{ch.name}</div>
-                    {!isLanguage && (
-                      <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                        {ch.unit_name}
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-medium leading-snug truncate">{ch.name}</div>
+                        {!isLanguage && (
+                          <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                            {ch.unit_name}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                  <span
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                      isSelected
-                        ? "bg-indigo-600 text-white"
-                        : "bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {isSelected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Active Selected Topics List */}
-          <div className="p-3.5 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] space-y-2">
-            <div className="text-[12px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              Selected Topics List ({selectedChapters.length})
-            </div>
-            {selectedChapters.length === 0 ? (
-              <p className="text-[14px] text-[var(--text-muted)]">
-                All syllabus topics included by default. Click individual topics above to add them to this list.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {selectedChapters.map((ch) => {
-                  const langSec = isLanguage
-                    ? inferUnitLanguageSection(ch.subject_id, ch.unit_name)
-                    : null;
-                  return (
-                    <span
-                      key={ch.id}
-                      className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-lg bg-indigo-600/15 border border-indigo-500/50 text-[13px] font-medium text-[var(--text-primary)]"
-                    >
-                      {langSec && (
-                        <span className="text-[11px] font-bold text-emerald-500 uppercase">
-                          {LANGUAGE_SECTION_UI_LABELS[langSec]}:
-                        </span>
-                      )}
-                      <span className="max-w-[240px] truncate">{ch.name}</span>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${ch.name}`}
-                        onClick={() => toggleTopicSelection(ch.id)}
-                        className="w-5 h-5 rounded-md hover:bg-indigo-500/30 flex items-center justify-center text-[var(--text-secondary)] hover:text-white"
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                          isSelected
+                            ? "bg-indigo-600 text-white"
+                            : "bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-muted)]"
+                        }`}
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </span>
+                        {isSelected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      </span>
+                    </button>
                   );
                 })}
               </div>
-            )}
-          </div>
+
+              {/* Active Selected Topics List */}
+              <div className="p-3.5 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] space-y-2">
+                <div className="text-[12px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Selected Topics List ({selectedChapters.length})
+                </div>
+                {selectedChapters.length === 0 ? (
+                  <p className="text-[14px] text-[var(--text-muted)]">
+                    No topics picked yet — click topics above to add them, or switch to Full Syllabus.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {selectedChapters.map((ch) => {
+                      const langSec = isLanguage
+                        ? inferUnitLanguageSection(ch.subject_id, ch.unit_name)
+                        : null;
+                      return (
+                        <span
+                          key={ch.id}
+                          className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-lg bg-indigo-600/15 border border-indigo-500/50 text-[13px] font-medium text-[var(--text-primary)]"
+                        >
+                          {langSec && (
+                            <span className="text-[11px] font-bold text-emerald-500 uppercase">
+                              {LANGUAGE_SECTION_UI_LABELS[langSec]}:
+                            </span>
+                          )}
+                          <span className="max-w-[240px] truncate">{ch.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${ch.name}`}
+                            onClick={() => toggleTopicSelection(ch.id)}
+                            className="w-5 h-5 rounded-md hover:bg-indigo-500/30 flex items-center justify-center text-[var(--text-secondary)] hover:text-white"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* AI Generator Extra Options */}
@@ -1577,28 +1679,43 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[var(--border-hairline)]">
             <div>
               <span className="block text-[14px] font-semibold text-[var(--text-secondary)] mb-1.5">
-                Output Format
+                Paper Structure &amp; Output
               </span>
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)]">
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)]">
                 {(
                   [
-                    { id: "quiz", label: "Interactive Quiz" },
-                    { id: "paper", label: "CBSE Question Paper" },
+                    { id: "quiz", label: "Custom Quiz" },
+                    { id: "paper", label: "Custom Paper" },
+                    { id: "exact_board", label: "Exact 80M Board" },
                   ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setAiOutputMode(opt.id)}
-                    className={`min-h-[40px] rounded-lg text-[14px] font-semibold transition-colors ${
-                      aiOutputMode === opt.id
-                        ? "bg-indigo-600 text-white"
-                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                ).map((opt) => {
+                  const active =
+                    opt.id === "exact_board"
+                      ? aiExactBoardPaper
+                      : !aiExactBoardPaper && aiOutputMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        if (opt.id === "exact_board") {
+                          setAiExactBoardPaper(true);
+                          setAiOutputMode("paper");
+                        } else {
+                          setAiExactBoardPaper(false);
+                          setAiOutputMode(opt.id);
+                        }
+                      }}
+                      className={`min-h-[40px] px-2 rounded-lg text-[13px] font-semibold transition-colors ${
+                        active
+                          ? "bg-indigo-600 text-white"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1666,13 +1783,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         )}
 
-        {/* Step 3: Either CBSE 80-Mark PYQ Board Paper Blueprint Preview OR Question Type Counts */}
-        {source === "board_pyq" ? (
+        {/* Step 3: Either Exact CBSE 80-Mark Board Paper Blueprint Preview OR Question Type Counts */}
+        {source === "board_pyq" || (source === "ai" && aiExactBoardPaper) ? (
           <div className="pt-4 border-t border-[var(--border-hairline)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-[18px] font-bold text-[var(--text-primary)]">
-                  3. Official CBSE Board Paper Structure — {formatSubjectLabel(effectiveSubject, profile.mathLevel)}
+                  3. Exact Official CBSE Board Paper Structure — {formatSubjectLabel(effectiveSubject, profile.mathLevel)}
                 </h2>
                 <p className="text-[14px] text-[var(--text-muted)] mt-0.5">{boardSummary.note}</p>
               </div>
@@ -1711,12 +1828,26 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   {source === "ai"
                     ? "Only question formats valid for this subject under CBSE Class 10 guidelines are shown."
                     : loadingFacets
-                      ? "Checking available uploaded PYQs for your selected topics..."
-                      : "Showing live uploaded PYQ counts for your selected topics (strictly CBSE-valid formats)."}
+                      ? "Checking available uploaded PYQs for your selected scope..."
+                      : "Showing live uploaded PYQ counts for your selected scope (strictly CBSE-valid formats)."}
                 </p>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (source === "uploaded") {
+                      setSource("board_pyq");
+                    } else {
+                      setAiExactBoardPaper(true);
+                      setAiOutputMode("paper");
+                    }
+                  }}
+                  className="min-h-[38px] px-3 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/45 text-[13px] font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  Exact 80M Board Structure
+                </button>
                 {(
                   [
                     { id: "quick10", label: "Quick 10-Q Mix" },
@@ -1744,7 +1875,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
               {allowedTypes.map((qType) => {
                 const qty = Number(counts[qType] ?? 0);
                 const avail = availableTypeCounts[qType] ?? 0;
@@ -1752,44 +1883,48 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 return (
                   <div
                     key={qType}
-                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                    className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 transition-colors ${
                       qty > 0
                         ? "bg-indigo-600/10 border-indigo-500/60"
                         : "bg-[var(--bg-inset)] border-[var(--border-hairline)]"
                     } ${unavailableInUploaded ? "opacity-55" : ""}`}
                   >
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
                         {qType}
-                      </div>
-                      <div className="text-[12px] text-[var(--text-muted)] font-mono-num">
+                      </span>
+                      <span className="text-[12px] text-[var(--text-muted)] font-mono-num whitespace-nowrap shrink-0">
                         {MARKS_BY_TYPE[qType]}M each
-                        {source === "uploaded" ? ` · ${avail} available` : ""}
-                      </div>
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={`Decrease ${qType}`}
-                        disabled={qty <= 0}
-                        onClick={() => adjustCount(qType, -1)}
-                        className="w-9 h-9 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)]"
-                      >
-                        <Minus className="w-4 h-4" />
-                      </button>
-                      <span className="w-8 text-center font-mono-num text-[15px] font-bold text-[var(--text-primary)]">
-                        {qty}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] text-[var(--text-muted)] font-mono-num">
+                        {source === "uploaded" ? `${avail} available` : "AI generated"}
                       </span>
-                      <button
-                        type="button"
-                        aria-label={`Increase ${qType}`}
-                        disabled={unavailableInUploaded}
-                        onClick={() => adjustCount(qType, 1)}
-                        className="w-9 h-9 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)]"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${qType}`}
+                          disabled={qty <= 0}
+                          onClick={() => adjustCount(qType, -1)}
+                          className="w-9 h-9 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)]"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <span className="w-8 text-center font-mono-num text-[15px] font-bold text-[var(--text-primary)]">
+                          {qty}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase ${qType}`}
+                          disabled={unavailableInUploaded}
+                          onClick={() => adjustCount(qType, 1)}
+                          className="w-9 h-9 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-40 border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)]"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1807,13 +1942,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         {/* Footer Launch Bar */}
         <div className="pt-4 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="text-[15px] text-[var(--text-secondary)]">
-            {source === "board_pyq" ? (
+            {source === "board_pyq" || (source === "ai" && aiExactBoardPaper) ? (
               <>
-                Official CBSE Blueprint ·{" "}
+                Exact Official CBSE Blueprint ·{" "}
                 <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">
                   80 Marks · 3 Hours
                 </strong>{" "}
-                · Filled with real uploaded PYQs
+                · {syllabusScope === "full" ? "Full Syllabus" : `${selectedChapterIds.length} Selected Topics`}
               </>
             ) : (
               <>
@@ -1824,14 +1959,18 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 · Estimated{" "}
                 <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">
                   {estimatedTotalMarks} marks
-                </strong>
+                </strong>{" "}
+                · {syllabusScope === "full" ? "Full Syllabus" : `${selectedChapterIds.length} Topics`}
               </>
             )}
           </div>
 
           <button
             type="button"
-            disabled={generating || (source !== "board_pyq" && totalSelectedQuestions === 0)}
+            disabled={
+              generating ||
+              (source !== "board_pyq" && !(source === "ai" && aiExactBoardPaper) && totalSelectedQuestions === 0)
+            }
             onClick={() => void startSession()}
             className="min-h-[48px] px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[16px] font-semibold shadow-lg shadow-indigo-950/30 flex items-center justify-center gap-2 transition-colors"
           >
@@ -1842,7 +1981,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   {source === "board_pyq"
                     ? "Assembling 80-Mark CBSE PYQ Paper..."
                     : source === "ai"
-                      ? "Generating CBSE Paper with AI..."
+                      ? aiExactBoardPaper
+                        ? "Generating Exact 80-Mark AI Board Paper..."
+                        : "Generating CBSE Paper with AI..."
                       : "Building Custom PYQ Quiz..."}
                 </span>
               </>
@@ -1859,9 +2000,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   {source === "board_pyq"
                     ? "Generate CBSE PYQ Board Paper"
                     : source === "ai"
-                      ? aiOutputMode === "paper"
-                        ? "Generate AI CBSE Paper"
-                        : "Generate AI CBSE Quiz"
+                      ? aiExactBoardPaper
+                        ? "Generate Exact 80M AI Board Paper"
+                        : aiOutputMode === "paper"
+                          ? "Generate AI CBSE Paper"
+                          : "Generate AI CBSE Quiz"
                       : "Start Custom PYQ Quiz"}
                 </span>
               </>

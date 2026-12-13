@@ -23,6 +23,8 @@ import type {
 
 // Keep Bearer token strictly in memory — NEVER in localStorage or sessionStorage
 let memoryToken: string | null = null;
+let authRecoveryHandler: (() => Promise<boolean>) | null = null;
+let recoveryInFlight: Promise<boolean> | null = null;
 
 export function setAuthToken(token: string | null): void {
   memoryToken = token;
@@ -30,6 +32,10 @@ export function setAuthToken(token: string | null): void {
 
 export function getAuthToken(): string | null {
   return memoryToken;
+}
+
+export function setAuthRecoveryHandler(handler: (() => Promise<boolean>) | null): void {
+  authRecoveryHandler = handler;
 }
 
 export class ApiClientError extends Error {
@@ -42,7 +48,17 @@ export class ApiClientError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function runSingleRecovery(): Promise<boolean> {
+  if (!authRecoveryHandler) return false;
+  if (!recoveryInFlight) {
+    recoveryInFlight = authRecoveryHandler().finally(() => {
+      recoveryInFlight = null;
+    });
+  }
+  return recoveryInFlight;
+}
+
+async function executeFetch(path: string, init: RequestInit): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -51,11 +67,44 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Authorization", `Bearer ${memoryToken}`);
   }
 
-  const res = await fetch(path, {
+  return fetch(path, {
     ...init,
     headers,
     credentials: "include",
   });
+}
+
+async function request<T>(path: string, init: RequestInit = {}, allowRetry = true): Promise<T> {
+  const isAuthEndpoint = path.startsWith("/api/v1/auth/");
+  let res: Response;
+
+  try {
+    res = await executeFetch(path, init);
+  } catch (networkErr) {
+    if (allowRetry) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return request<T>(path, init, false);
+    }
+    throw new ApiClientError(
+      0,
+      "NETWORK_ERROR",
+      networkErr instanceof Error ? networkErr.message : "Network connection interrupted. Please try again.",
+    );
+  }
+
+  // Transparently recover expired or cold-container 401 sessions and replay the request once
+  if (res.status === 401 && allowRetry && !isAuthEndpoint && authRecoveryHandler) {
+    const recovered = await runSingleRecovery();
+    if (recovered) {
+      return request<T>(path, init, false);
+    }
+  }
+
+  // Transparently retry brief cold-start 502/503/504 serverless hiccups once
+  if ((res.status === 502 || res.status === 503 || res.status === 504) && allowRetry && !path.includes("/tutor/chat") && !path.includes("/ai-generate")) {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    return request<T>(path, init, false);
+  }
 
   if (res.status === 204) {
     return undefined as T;
@@ -63,7 +112,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const contentType = res.headers.get("content-type") ?? "";
   const isJson = contentType.includes("application/json");
-  const payload = isJson ? await res.json() : await res.text();
+  let payload: unknown;
+  try {
+    payload = isJson ? await res.json() : await res.text();
+  } catch {
+    throw new ApiClientError(
+      res.status || 500,
+      "INVALID_JSON",
+      "The server returned an unreadable response. Please try again.",
+    );
+  }
 
   if (!res.ok) {
     const errBody =
@@ -74,6 +132,20 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       res.status,
       errBody.code ?? "REQUEST_FAILED",
       errBody.error ?? `Request failed (${res.status})`,
+    );
+  }
+
+  // Guard against reverse proxies (e.g. nginx 503->200 HTML page or SPA index.html fallback)
+  if (!isJson && path.startsWith("/api/")) {
+    const textBody = typeof payload === "string" ? payload : "";
+    if (allowRetry && textBody.includes("Starting Server")) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return request<T>(path, init, false);
+    }
+    throw new ApiClientError(
+      500,
+      "INVALID_API_RESPONSE",
+      "The API server did not return a valid JSON response. Please try again or check your deployment environment variables.",
     );
   }
 
@@ -119,9 +191,13 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  getChapters: (subjectId?: string) => {
-    const qs = subjectId ? `?subjectId=${encodeURIComponent(subjectId)}` : "";
-    return request<{ chapters: ChapterRow[]; count: number }>(`/api/v1/chapters${qs}`);
+  getChapters: (subjectId?: string, secondLanguage?: SecondLanguageId, mathLevel?: MathLevel) => {
+    const sp = new URLSearchParams();
+    if (subjectId) sp.set("subjectId", subjectId);
+    if (secondLanguage) sp.set("secondLanguage", secondLanguage);
+    if (mathLevel) sp.set("mathLevel", mathLevel);
+    const qs = sp.toString();
+    return request<{ chapters: ChapterRow[]; count: number }>(`/api/v1/chapters${qs ? `?${qs}` : ""}`);
   },
 
   updateChapterProgress: (
@@ -256,6 +332,12 @@ export const api = {
     languageSections?: LanguageSectionKey[];
     includeInTextFacts?: boolean;
     counts: QuizBlueprintCounts;
+    profileContext?: {
+      displayName?: string;
+      mathLevel?: MathLevel;
+      secondLanguage?: SecondLanguageId;
+      targetPercentage?: number;
+    };
   }) =>
     request<{
       subjectId: string;
@@ -272,6 +354,12 @@ export const api = {
     subjectId: string;
     chapterIds?: string[];
     includeInTextFacts?: boolean;
+    profileContext?: {
+      displayName?: string;
+      mathLevel?: MathLevel;
+      secondLanguage?: SecondLanguageId;
+      targetPercentage?: number;
+    };
   }) =>
     request<BoardPaperPyqResponse>("/api/v1/quiz/board-paper-pyqs", {
       method: "POST",
@@ -285,9 +373,16 @@ export const api = {
     languageSection?: LanguageSectionKey;
     languageSections?: LanguageSectionKey[];
     mode: "quiz" | "paper";
+    exactBoardStructure?: boolean;
     difficulty: "NCERT Direct" | "Board Standard" | "High Competency";
     includeInTextFacts?: boolean;
     counts: QuizBlueprintCounts;
+    profileContext?: {
+      displayName?: string;
+      mathLevel?: MathLevel;
+      secondLanguage?: SecondLanguageId;
+      targetPercentage?: number;
+    };
   }) =>
     request<AiGeneratedPaperResponse>("/api/v1/quiz/ai-generate", {
       method: "POST",
@@ -326,6 +421,7 @@ export const api = {
       marks?: number;
       search?: string;
       includeInTextFacts?: boolean;
+      secondLanguage?: SecondLanguageId;
       limit?: number;
       offset?: number;
     } = {},
@@ -343,6 +439,7 @@ export const api = {
     if (params.questionType) sp.set("questionType", params.questionType);
     if (params.marks) sp.set("marks", String(params.marks));
     if (params.search) sp.set("search", params.search);
+    if (params.secondLanguage) sp.set("secondLanguage", params.secondLanguage);
     if (params.includeInTextFacts !== undefined) {
       sp.set("includeInTextFacts", params.includeInTextFacts ? "true" : "false");
     }
@@ -365,12 +462,16 @@ export const api = {
       subjectId?: string;
       category?: PaperCategory;
       status?: PaperStatus;
+      secondLanguage?: SecondLanguageId;
+      mathLevel?: MathLevel;
     } = {},
   ) => {
     const sp = new URLSearchParams();
     if (params.subjectId) sp.set("subjectId", params.subjectId);
     if (params.category) sp.set("category", params.category);
     if (params.status) sp.set("status", params.status);
+    if (params.secondLanguage) sp.set("secondLanguage", params.secondLanguage);
+    if (params.mathLevel) sp.set("mathLevel", params.mathLevel);
     const qs = sp.toString();
     return request<{
       papers: PaperItem[];
@@ -394,6 +495,12 @@ export const api = {
     subjectId?: string;
     chapterId?: string;
     questionId?: string;
+    profileContext?: {
+      displayName?: string;
+      mathLevel?: MathLevel;
+      secondLanguage?: SecondLanguageId;
+      targetPercentage?: number;
+    };
     recentQuizSummary?: TutorTriggerContext["recentQuizSummary"];
   }) =>
     request<{

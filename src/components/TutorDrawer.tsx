@@ -4,6 +4,7 @@ import {
   Maximize2,
   MessageSquareText,
   Minimize2,
+  RefreshCw,
   RotateCcw,
   Send,
   X,
@@ -24,6 +25,11 @@ interface TutorDrawerProps {
 
 const STARTER_PROMPTS: Array<{ label: string; mode: TutorTriggerContext["mode"]; prompt: string }> = [
   {
+    label: "Explain a Class 10 chapter simply",
+    mode: "explain_chapter",
+    prompt: "Explain Trigonometry (Chapter 8) simply with key CBSE Class 10 identities and 1 board example.",
+  },
+  {
     label: "Analyze my weak chapters & PYQ accuracy",
     mode: "test_analysis",
     prompt:
@@ -41,12 +47,6 @@ const STARTER_PROMPTS: Array<{ label: string; mode: TutorTriggerContext["mode"];
     prompt:
       "Pick one high-yield CBSE Class 10 PYQ from my weakest subject and quiz me on it step by step (wait for my answer before revealing the full solution).",
   },
-  {
-    label: "List deleted CBSE topics I must skip",
-    mode: "explain_chapter",
-    prompt:
-      "Summarize the major deleted topics in my 5 CBSE Class 10 subjects so I do not waste revision time on out-of-syllabus portions.",
-  },
 ];
 
 export const TutorDrawer: React.FC<TutorDrawerProps> = ({
@@ -61,30 +61,50 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastFailedRequest, setLastFailedRequest] = useState<{
+    text: string;
+    ctx: TutorTriggerContext | null;
+  } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const lastAutoSentRef = useRef<string | null>(null);
+  const messagesRef = useRef<TutorMessage[]>([]);
+  messagesRef.current = messages;
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const sendMessage = useCallback(
-    async (text: string, overrideCtx?: TutorTriggerContext | null) => {
+    async (
+      text: string,
+      overrideCtx?: TutorTriggerContext | null,
+      options?: { isRetry?: boolean },
+    ) => {
       const cleaned = text.trim();
       if (!cleaned || loading) return;
 
-      const activeCtx = overrideCtx ?? context;
-      const userMsg: TutorMessage = {
-        id: `u-${Date.now()}`,
-        role: "user",
-        text: cleaned,
-      };
+      const activeCtx = overrideCtx !== undefined ? overrideCtx : context;
+      const isRetry = Boolean(options?.isRetry);
 
-      const historyPayload = messages.slice(-10).map((m) => ({
+      // Build clean alternating history excluding the message being retried
+      const baseHistory = isRetry
+        ? messagesRef.current.slice(0, -1)
+        : messagesRef.current;
+
+      const historyPayload = baseHistory.slice(-12).map((m) => ({
         role: m.role,
-        text: m.text,
+        text: String(m.text ?? "").slice(0, 12000),
       }));
 
-      setMessages((prev) => [...prev, userMsg]);
-      setDraft("");
+      if (!isRetry) {
+        const userMsg: TutorMessage = {
+          id: `u-${Date.now()}`,
+          role: "user",
+          text: cleaned,
+        };
+        setMessages((prev) => [...prev, userMsg]);
+        setDraft("");
+      }
+
       setError(null);
+      setLastFailedRequest(null);
       setLoading(true);
 
       try {
@@ -95,28 +115,39 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
           subjectId: activeCtx?.subjectId,
           chapterId: activeCtx?.chapterId,
           questionId: activeCtx?.questionId,
+          profileContext: {
+            displayName: profile.displayName,
+            mathLevel: profile.mathLevel,
+            secondLanguage: profile.secondLanguage,
+            targetPercentage: profile.targetPercentage,
+          },
           recentQuizSummary: activeCtx?.recentQuizSummary,
         });
+        const replyText =
+          typeof res?.reply === "string" && res.reply.trim().length > 0
+            ? res.reply
+            : "I could not generate a complete answer right now. Please click Retry.";
         setMessages((prev) => [
           ...prev,
           {
             id: `m-${Date.now()}`,
             role: "model",
-            text: res.reply,
-            referencedPyqs: res.referencedPyqs,
+            text: replyText,
+            referencedPyqs: Array.isArray(res?.referencedPyqs) ? res.referencedPyqs : undefined,
           },
         ]);
       } catch (err) {
+        setLastFailedRequest({ text: cleaned, ctx: activeCtx ?? null });
         setError(
           err instanceof Error
             ? err.message
-            : "Could not reach the Board Study Bot right now. Please try again.",
+            : "Could not reach the Board Study Bot right now. Please click Retry.",
         );
       } finally {
         setLoading(false);
       }
     },
-    [context, loading, messages],
+    [context, loading],
   );
 
   useEffect(() => {
@@ -129,7 +160,7 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+  }, [messages, loading, error]);
 
   return (
     <div className="fixed right-5 bottom-5 z-40 flex flex-col items-end gap-3">
@@ -149,7 +180,7 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
                 Board Study Bot
               </h2>
               <p className="text-[12px] font-medium text-emerald-600 dark:text-emerald-400 truncate">
-                Strictly NCERT &amp; CBSE Guidelines · {profile.mathLevel} Maths · PYQ-Grounded
+                Adaptive CBSE Class 10 Tutor · {profile.mathLevel} Maths · NCERT &amp; PYQ-Grounded
               </p>
             </div>
 
@@ -161,6 +192,7 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
                   onClick={() => {
                     setMessages([]);
                     setError(null);
+                    setLastFailedRequest(null);
                     lastAutoSentRef.current = null;
                     onClearContext();
                   }}
@@ -213,10 +245,10 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
               <div className="space-y-4">
                 <div className="p-4 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] space-y-1.5">
                   <p className="text-[16px] font-semibold text-[var(--text-primary)]">
-                    Hi {profile.displayName}, ready to study.
+                    Hi {profile.displayName}, what are we studying today?
                   </p>
                   <p className="text-[14px] text-[var(--text-secondary)] leading-[1.6]">
-                    I track your weak chapters, quiz accuracy, unresolved mistakes, and CBSE PYQ banks. Ask for test analysis, NCERT explanations, marking-scheme help, or a personalized study plan.
+                    Ask me anything from CBSE Class 10 — concept explanations, step-by-step numericals, PYQ marking schemes, grammar/writing formats, or a quick study plan.
                   </p>
                 </div>
 
@@ -277,13 +309,26 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
             {loading && (
               <div className="flex items-center gap-2 text-[14px] text-indigo-500 dark:text-indigo-400 py-1.5">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Checking your CBSE progress &amp; PYQ bank...</span>
+                <span>Thinking through CBSE NCERT &amp; PYQs...</span>
               </div>
             )}
 
             {error && (
-              <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/40 text-red-600 dark:text-red-400 text-[14px]">
-                {error}
+              <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/40 text-red-600 dark:text-red-400 text-[14px] space-y-2.5">
+                <div>{error}</div>
+                {lastFailedRequest && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      void sendMessage(lastFailedRequest.text, lastFailedRequest.ctx, { isRetry: true })
+                    }
+                    className="min-h-[36px] px-3.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-700 dark:text-red-300 text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry Message</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -302,7 +347,7 @@ export const TutorDrawer: React.FC<TutorDrawerProps> = ({
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Ask a Class 10 doubt or request test analysis..."
+              placeholder="Ask anything — e.g. explain trigonometry, solve a doubt..."
               className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] focus:border-indigo-500 text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
             <button

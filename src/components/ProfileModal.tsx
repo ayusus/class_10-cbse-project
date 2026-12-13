@@ -21,6 +21,7 @@ import {
 } from "@/data/themes";
 import { api } from "@/lib/api";
 import type { DailyProgressCheckpoint } from "@/lib/autoSave";
+import { normalizeBoardExamDate } from "@/lib/boardDate";
 import type { MathLevel, SecondLanguageId, StudentProfile } from "@/types";
 
 export type SettingsTabId = "appearance" | "profile" | "study" | "backup";
@@ -77,7 +78,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [secondLanguage, setSecondLanguage] = useState<SecondLanguageId>(profile.secondLanguage);
   const [targetPercentage, setTargetPercentage] = useState(String(profile.targetPercentage));
   const [dailyGoalHours, setDailyGoalHours] = useState(String(profile.dailyGoalHours));
-  const [firstExamDate, setFirstExamDate] = useState(profile.firstExamDate ?? "");
+  const [firstExamDate, setFirstExamDate] = useState(() =>
+    normalizeBoardExamDate(profile.firstExamDate),
+  );
   const [saving, setSaving] = useState(false);
   const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [restoringDate, setRestoringDate] = useState<string | null>(null);

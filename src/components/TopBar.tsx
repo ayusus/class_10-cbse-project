@@ -17,6 +17,7 @@ const TABS: Array<{ id: MainTab; label: string }> = [
   { id: "today", label: "Today" },
   { id: "syllabus", label: "Syllabus" },
   { id: "practice", label: "Practice" },
+  { id: "archive", label: "PYQs & Papers" },
   { id: "vault", label: "Material" },
 ];
 

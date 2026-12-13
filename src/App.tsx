@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArchiveView } from "@/components/ArchiveView";
 import { Onboarding } from "@/components/Onboarding";
 import { PracticeView } from "@/components/PracticeView";
 import { ProfileModal, type SettingsTabId } from "@/components/ProfileModal";
@@ -15,14 +16,16 @@ import {
   saveAppSettings,
   type AppSettings,
 } from "@/data/themes";
-import { api, setAuthToken } from "@/lib/api";
+import { api, setAuthRecoveryHandler, setAuthToken } from "@/lib/api";
 import {
   getDailyAutoSaveHistory,
   getLatestAutoBackup,
   saveAutoBackupSnapshot,
   type DailyProgressCheckpoint,
 } from "@/lib/autoSave";
+import { normalizeBoardExamDate } from "@/lib/boardDate";
 import type {
+  CatalogResponse,
   ChapterChecklist,
   ChapterRow,
   ConfidenceDb,
@@ -63,6 +66,53 @@ function playCompletionChime(): void {
   }
 }
 
+function synthesizeChaptersFromCatalog(
+  catalog: CatalogResponse | null,
+  secondLanguage: SecondLanguageId,
+): ChapterRow[] {
+  if (!catalog) return [];
+  const chosenLang = catalog.languageOptions.find((l) => l.id === secondLanguage);
+  const subjects = [...catalog.compulsorySubjects, ...(chosenLang ? [chosenLang] : [])];
+  const rows: ChapterRow[] = [];
+  for (const subj of subjects) {
+    for (const unit of subj.units) {
+      for (const ch of unit.chapters) {
+        rows.push({
+          id: ch.id,
+          subject_id: subj.id,
+          subject_name: subj.name,
+          unit_name: unit.unit,
+          unit_marks: unit.marks,
+          name: ch.name,
+          high_yield: ch.highYield,
+          deleted_note: ch.deletedNote ?? null,
+          completed: false,
+          confidence: "Shaky",
+          pinned: false,
+          checklist: {},
+          notes: "",
+          last_review_at: null,
+          next_review_at: null,
+          pyq_total: 0,
+          pyq_solved: 0,
+          pyq_missed: 0,
+          attempts: 0,
+          accuracy: null,
+          avg_seconds: 0,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+function normalizeProfile(p: StudentProfile): StudentProfile {
+  return {
+    ...p,
+    firstExamDate: normalizeBoardExamDate(p.firstExamDate),
+  };
+}
+
 export const App: React.FC = () => {
   const [booting, setBooting] = useState(true);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
@@ -76,7 +126,8 @@ export const App: React.FC = () => {
     saveAppSettings(settings);
   }, [settings]);
 
-  // Workspace data
+  // Workspace data + public catalog fallback so Syllabus is NEVER blank
+  const [catalogData, setCatalogData] = useState<CatalogResponse | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [chapters, setChapters] = useState<ChapterRow[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
@@ -123,6 +174,52 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  // Fetch public CBSE catalog once on mount so Syllabus & Practice ALWAYS have complete chapter lists
+  useEffect(() => {
+    api
+      .getCatalog()
+      .then((res) => setCatalogData(res))
+      .catch(() => {
+        // Non-fatal; live /chapters handles primary data
+      });
+  }, []);
+
+  // Register transparent 401 auto-recovery so NO button or AI call ever gets stuck on "Authentication required."
+  useEffect(() => {
+    setAuthRecoveryHandler(async () => {
+      try {
+        const sess = await api.getSession();
+        if (sess.authenticated && sess.accessToken) {
+          setAuthToken(sess.accessToken);
+          return true;
+        }
+        const current = profileRef.current;
+        const latest = getLatestAutoBackup();
+        const displayName = current?.displayName || latest?.displayName || "Student";
+        const mathLevel: MathLevel =
+          (current?.mathLevel ?? latest?.mathLevel) === "Basic" ? "Basic" : "Standard";
+        const rawLang = current?.secondLanguage ?? latest?.secondLanguage ?? "french";
+        const secondLanguage = (
+          ["french", "hindi-a", "hindi-b", "sanskrit"].includes(rawLang) ? rawLang : "french"
+        ) as SecondLanguageId;
+
+        const started = await api.quickStart({ displayName, mathLevel, secondLanguage });
+        setAuthToken(started.accessToken);
+        if (latest?.backup) {
+          try {
+            await api.importBackup(latest.backup);
+          } catch {
+            // Keep fresh session even if snapshot restore fails
+          }
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return () => setAuthRecoveryHandler(null);
+  }, []);
+
   const performAutoSaveSnapshot = useCallback(async (force = false): Promise<void> => {
     if (!force && !autoSaveEnabledRef.current) return;
     if (!profileRef.current) return;
@@ -138,22 +235,39 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Resilient workspace loader: Promise.allSettled guarantees one hiccup never empties Syllabus or Papers
   const loadWorkspaceData = useCallback(
     async (triggerAutoSave = true) => {
-      const [ov, chRes, taskRes, qRes, paperRes] = await Promise.all([
+      const currentProf = profileRef.current;
+      const [ovRes, chRes, taskRes, qRes, paperRes] = await Promise.allSettled([
         api.getOverview(),
-        api.getChapters(),
+        api.getChapters(undefined, currentProf?.secondLanguage, currentProf?.mathLevel),
         api.getTasks(),
         api.getQuestions({ limit: 150 }),
-        api.getPapers(),
+        api.getPapers({
+          secondLanguage: currentProf?.secondLanguage,
+          mathLevel: currentProf?.mathLevel,
+        }),
       ]);
-      setOverview(ov);
-      setProfile(ov.profile);
-      profileRef.current = ov.profile;
-      setChapters(chRes.chapters);
-      setTasks(taskRes.tasks);
-      setQuestions(qRes.questions);
-      setPapers(paperRes.papers);
+
+      if (ovRes.status === "fulfilled") {
+        const normalized = normalizeProfile(ovRes.value.profile);
+        setOverview({ ...ovRes.value, profile: normalized });
+        setProfile(normalized);
+        profileRef.current = normalized;
+      }
+      if (chRes.status === "fulfilled" && chRes.value.chapters.length > 0) {
+        setChapters(chRes.value.chapters);
+      }
+      if (taskRes.status === "fulfilled") {
+        setTasks(taskRes.value.tasks);
+      }
+      if (qRes.status === "fulfilled") {
+        setQuestions(qRes.value.questions);
+      }
+      if (paperRes.status === "fulfilled") {
+        setPapers(paperRes.value.papers);
+      }
 
       if (triggerAutoSave && autoSaveEnabledRef.current) {
         void performAutoSaveSnapshot(false);
@@ -169,14 +283,15 @@ export const App: React.FC = () => {
       try {
         const sess = await api.getSession();
         if (active && sess.authenticated && sess.accessToken && sess.profile) {
+          const normalized = normalizeProfile(sess.profile);
           setAuthToken(sess.accessToken);
-          setProfile(sess.profile);
-          profileRef.current = sess.profile;
+          setProfile(normalized);
+          profileRef.current = normalized;
           await loadWorkspaceData(true);
           return;
         }
 
-        // Fallback zero-loss recovery: if server restarted or container reset, seamlessly restore from auto-saved daily snapshot!
+        // Fallback zero-loss recovery: if server restarted or container reset, seamlessly restore from auto-saved daily snapshot
         const latest = getLatestAutoBackup();
         if (active && latest && latest.backup) {
           const validLang = (
@@ -192,10 +307,11 @@ export const App: React.FC = () => {
           setAuthToken(started.accessToken);
           const restored = await api.importBackup(latest.backup);
           if (active) {
-            setProfile(restored.profile);
-            profileRef.current = restored.profile;
+            const normalized = normalizeProfile(restored.profile);
+            setProfile(normalized);
+            profileRef.current = normalized;
             await loadWorkspaceData(true);
-            showToast(`Welcome back, ${restored.profile.displayName}! Your saved progress was restored automatically.`);
+            showToast(`Welcome back, ${normalized.displayName}! Your saved progress was restored automatically.`);
           }
         }
       } catch {
@@ -256,6 +372,12 @@ export const App: React.FC = () => {
     return ["english", "math", "science", "sst", profile.secondLanguage];
   }, [profile]);
 
+  // Instant catalog fallback ensures Syllabus & Practice ALWAYS display all 5 active subjects & chapters
+  const effectiveChapters = useMemo(() => {
+    if (chapters.length > 0) return chapters;
+    return synthesizeChaptersFromCatalog(catalogData, profile?.secondLanguage ?? "french");
+  }, [chapters, catalogData, profile?.secondLanguage]);
+
   const missedCount = useMemo(
     () => questions.filter((q) => q.status === "Mistake").length,
     [questions],
@@ -289,23 +411,30 @@ export const App: React.FC = () => {
     secondLanguage: SecondLanguageId;
   }) => {
     const res = await api.quickStart(input);
-    setProfile(res.profile);
-    profileRef.current = res.profile;
+    const normalized = normalizeProfile(res.profile);
+    setProfile(normalized);
+    profileRef.current = normalized;
     await loadWorkspaceData(true);
-    showToast(`Welcome, ${res.profile.displayName}! Auto-save is active for all your daily progress.`);
+    showToast(`Welcome, ${normalized.displayName}! Auto-save is active for all your daily progress.`);
   };
 
   const handleSaveProfile = async (patch: Partial<StudentProfile>) => {
-    const updated = await api.updateProfile(patch);
+    const updated = normalizeProfile(await api.updateProfile(patch));
     setProfile(updated);
+    profileRef.current = updated;
     await loadWorkspaceData(true);
   };
 
   const handleSaveSubjectTargets = async (subjectTargets: Record<string, number>) => {
-    const updated = await api.updateProfile({ subjectTargets });
-    setProfile(updated);
-    await loadWorkspaceData(true);
-    showToast(`Saved board exam targets — Aggregate: ${updated.targetPercentage}%`);
+    try {
+      const updated = normalizeProfile(await api.updateProfile({ subjectTargets }));
+      setProfile(updated);
+      profileRef.current = updated;
+      void loadWorkspaceData(true);
+      showToast(`Saved board exam targets — Aggregate: ${updated.targetPercentage}%`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not save board exam targets.");
+    }
   };
 
   const handleAddTask = async (input: {
@@ -317,41 +446,86 @@ export const App: React.FC = () => {
     priority: "High" | "Medium";
     durationMinutes?: number;
   }) => {
-    await api.createTask({
-      title: input.title,
-      subjectId: input.subjectId,
-      chapterId: input.chapterId,
-      type: input.type || "Study Target",
-      dueDate: input.dueDate,
-      durationMinutes: input.durationMinutes ?? settings.defaultStudyMinutes,
-      priority: input.priority,
-    });
-    await loadWorkspaceData(true);
-    showToast(`Added target: ${input.title}`);
+    try {
+      const created = await api.createTask({
+        title: input.title,
+        subjectId: input.subjectId,
+        chapterId: input.chapterId,
+        type: input.type || "Study Target",
+        dueDate: input.dueDate,
+        durationMinutes: input.durationMinutes ?? settings.defaultStudyMinutes,
+        priority: input.priority,
+      });
+      setTasks((prev) => [created, ...prev]);
+      showToast(`Added target: ${input.title}`);
+      void loadWorkspaceData(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not add target right now.");
+    }
   };
 
   const handleUpdateTaskType = async (taskId: string, type: string, completed?: boolean) => {
-    await api.updateTask(taskId, { type });
-    if (completed !== undefined) {
-      await api.toggleTaskComplete(taskId, completed);
+    const prevTasks = tasks;
+    setTasks((curr) =>
+      curr.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              task_type: type,
+              ...(completed !== undefined
+                ? { completed_at: completed ? new Date().toISOString() : null }
+                : {}),
+            }
+          : t,
+      ),
+    );
+    try {
+      await api.updateTask(taskId, { type });
+      if (completed !== undefined) {
+        await api.toggleTaskComplete(taskId, completed);
+      }
+      void loadWorkspaceData(true);
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : "Could not update target.");
     }
-    await loadWorkspaceData(true);
   };
 
   const handleToggleTask = async (taskId: string, completed: boolean) => {
-    await api.toggleTaskComplete(taskId, completed);
-    await loadWorkspaceData(true);
+    const prevTasks = tasks;
+    setTasks((curr) =>
+      curr.map((t) =>
+        t.id === taskId
+          ? { ...t, completed_at: completed ? new Date().toISOString() : null }
+          : t,
+      ),
+    );
+    try {
+      await api.toggleTaskComplete(taskId, completed);
+      void loadWorkspaceData(true);
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : "Could not update target status.");
+    }
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    await api.deleteTask(taskId);
+    const prevTasks = tasks;
+    setTasks((curr) => curr.filter((t) => t.id !== taskId));
     if (timerLinkedTask?.id === taskId) {
       setTimerLinkedTask(null);
     }
-    await loadWorkspaceData(true);
-    showToast("Target removed.");
+    try {
+      await api.deleteTask(taskId);
+      showToast("Target removed.");
+      void loadWorkspaceData(true);
+    } catch (err) {
+      setTasks(prevTasks);
+      showToast(err instanceof Error ? err.message : "Could not delete target.");
+    }
   };
 
+  // Instant optimistic updates on Syllabus checkboxes, confidence toggles, and notes
   const handleUpdateChapter = async (
     chapterId: string,
     patch: {
@@ -361,36 +535,75 @@ export const App: React.FC = () => {
       notes?: string;
     },
   ) => {
-    await api.updateChapterProgress(chapterId, patch);
-    await loadWorkspaceData(true);
-    if (patch.notes !== undefined) {
-      showToast("Chapter notes saved.");
+    const baseList = effectiveChapters;
+    const prevChapters = chapters;
+    const updatedList = baseList.map((ch) =>
+      ch.id === chapterId
+        ? {
+            ...ch,
+            ...(patch.completed !== undefined ? { completed: patch.completed } : {}),
+            ...(patch.confidence !== undefined ? { confidence: patch.confidence } : {}),
+            ...(patch.checklist !== undefined ? { checklist: patch.checklist } : {}),
+            ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+          }
+        : ch,
+    );
+    setChapters(updatedList);
+
+    try {
+      await api.updateChapterProgress(chapterId, patch);
+      if (patch.notes !== undefined) {
+        showToast("Chapter notes saved.");
+      }
+      void loadWorkspaceData(true);
+    } catch (err) {
+      setChapters(prevChapters);
+      showToast(err instanceof Error ? err.message : "Could not save chapter update.");
     }
   };
 
+  // Instant optimistic updates on Paper Solve / Not Started buttons
   const handleUpdatePaperStatus = async (paperId: string, status: PaperStatus) => {
-    await api.updatePaperStatus(paperId, status);
-    await loadWorkspaceData(true);
-    showToast(`Paper marked as ${status}.`);
+    const prevPapers = papers;
+    setPapers((curr) =>
+      curr.map((p) =>
+        p.id === paperId ? { ...p, status, updatedAt: new Date().toISOString() } : p,
+      ),
+    );
+    try {
+      await api.updatePaperStatus(paperId, status);
+      showToast(`Paper marked as ${status}.`);
+      void loadWorkspaceData(true);
+    } catch (err) {
+      setPapers(prevPapers);
+      showToast(err instanceof Error ? err.message : "Could not update paper status.");
+    }
   };
 
   const handleAddPaperTarget = async (paper: PaperItem) => {
-    await api.createTask({
-      title: `Solve ${paper.title}`,
-      subjectId: paper.subjectId,
-      chapterId: null,
-      type: "Paper: Solve",
-      dueDate: new Date().toISOString().slice(0, 10),
-      durationMinutes: paper.durationMinutes || 180,
-      priority: "High",
-    });
-    await loadWorkspaceData(true);
-    showToast(`Added "Solve ${paper.title}" to Today's Targets.`);
+    try {
+      const created = await api.createTask({
+        title: `Solve ${paper.title}`,
+        subjectId: paper.subjectId,
+        chapterId: null,
+        type: "Paper: Solve",
+        dueDate: new Date().toISOString().slice(0, 10),
+        durationMinutes: paper.durationMinutes || 180,
+        priority: "High",
+      });
+      setTasks((prev) => [created, ...prev]);
+      showToast(`Added "Solve ${paper.title}" to Today's Targets.`);
+      void loadWorkspaceData(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not add paper target.");
+    }
   };
 
   const handleRestoreCheckpoint = async (checkpoint: DailyProgressCheckpoint) => {
     const res = await api.importBackup(checkpoint.backup);
-    setProfile(res.profile);
+    const normalized = normalizeProfile(res.profile);
+    setProfile(normalized);
+    profileRef.current = normalized;
     await loadWorkspaceData(true);
     showToast(`Restored saved progress from ${checkpoint.date}.`);
   };
@@ -451,22 +664,26 @@ export const App: React.FC = () => {
           timerStartedAtRef.current ??
           new Date(Date.now() - elapsedMinutes * 60_000).toISOString();
 
-        await api.logFocusSession({
-          taskId: timerLinkedTask?.id ?? null,
-          chapterId: timerLinkedChapterId ?? timerLinkedTask?.chapter_id ?? null,
-          subjectId: timerLinkedTask?.subject_id ?? null,
-          minutes: Math.min(240, elapsedMinutes),
-          startedAt,
-          completedAt,
-          markTaskDone,
-        });
-        setTimerRunning(false);
-        setSessionsCompleted((c) => c + 1);
-        setTimerSecondsLeft(timerTotalMins * 60);
-        timerStartedAtRef.current = null;
-        if (markTaskDone) setTimerLinkedTask(null);
-        await loadWorkspaceData(true);
-        showToast(`Logged & auto-saved ${elapsedMinutes} minutes of focused study.`);
+        try {
+          await api.logFocusSession({
+            taskId: timerLinkedTask?.id ?? null,
+            chapterId: timerLinkedChapterId ?? timerLinkedTask?.chapter_id ?? null,
+            subjectId: timerLinkedTask?.subject_id ?? null,
+            minutes: Math.min(240, elapsedMinutes),
+            startedAt,
+            completedAt,
+            markTaskDone,
+          });
+          setTimerRunning(false);
+          setSessionsCompleted((c) => c + 1);
+          setTimerSecondsLeft(timerTotalMins * 60);
+          timerStartedAtRef.current = null;
+          if (markTaskDone) setTimerLinkedTask(null);
+          await loadWorkspaceData(true);
+          showToast(`Logged & auto-saved ${elapsedMinutes} minutes of focused study.`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : "Could not log study session right now.");
+        }
       },
     }),
     [
@@ -527,7 +744,7 @@ export const App: React.FC = () => {
         <StudyTimerSidebar
           profile={profile}
           overview={overview}
-          chapters={chapters}
+          chapters={effectiveChapters}
           timer={timerController}
           onEditProfile={() => openSettingsAt("profile")}
         />
@@ -538,7 +755,7 @@ export const App: React.FC = () => {
               profile={profile}
               overview={overview}
               tasks={tasks}
-              chapters={chapters}
+              chapters={effectiveChapters}
               papers={papers}
               activeSubjects={activeSubjects}
               activeTimerTaskId={timerRunning ? timerLinkedTask?.id ?? null : null}
@@ -556,7 +773,7 @@ export const App: React.FC = () => {
           {activeTab === "syllabus" && (
             <SyllabusView
               profile={profile}
-              chapters={chapters}
+              chapters={effectiveChapters}
               activeSubjects={activeSubjects}
               onUpdateChapter={handleUpdateChapter}
               onLaunchPractice={handleLaunchPractice}
@@ -567,7 +784,7 @@ export const App: React.FC = () => {
           {activeTab === "practice" && (
             <PracticeView
               profile={profile}
-              chapters={chapters}
+              chapters={effectiveChapters}
               activeSubjects={activeSubjects}
               missedCount={missedCount}
               defaultSstIncludeInText={settings.sstIncludeInTextDefault}
@@ -579,10 +796,23 @@ export const App: React.FC = () => {
             />
           )}
 
+          {activeTab === "archive" && (
+            <ArchiveView
+              profile={profile}
+              chapters={effectiveChapters}
+              papers={papers}
+              activeSubjects={activeSubjects}
+              onUpdatePaperStatus={handleUpdatePaperStatus}
+              onAddPaperTarget={handleAddPaperTarget}
+              onLaunchPractice={handleLaunchPractice}
+              onAskTutor={handleAskTutor}
+            />
+          )}
+
           {activeTab === "vault" && (
             <VaultView
               profile={profile}
-              chapters={chapters}
+              chapters={effectiveChapters}
               papers={papers}
               activeSubjects={activeSubjects}
               onUpdatePaperStatus={handleUpdatePaperStatus}
@@ -610,7 +840,9 @@ export const App: React.FC = () => {
           }}
           onRestoreCheckpoint={handleRestoreCheckpoint}
           onBackupRestored={async (restoredProfile) => {
-            setProfile(restoredProfile);
+            const normalized = normalizeProfile(restoredProfile);
+            setProfile(normalized);
+            profileRef.current = normalized;
             await loadWorkspaceData(true);
           }}
           onNotify={showToast}
