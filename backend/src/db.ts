@@ -1,10 +1,56 @@
-import { PGlite } from "@electric-sql/pglite";
+import { PGlite, type PGliteOptions } from "@electric-sql/pglite";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import { catalog } from "./catalog.js";
 import { INITIAL_SCHEMA_SQL } from "./schemaSql.js";
+
+function loadExplicitPgliteOptions(): PGliteOptions | undefined {
+  const candidateDirs: string[] = [
+    path.resolve(process.cwd(), "node_modules/@electric-sql/pglite/dist"),
+    path.resolve(process.cwd(), "../node_modules/@electric-sql/pglite/dist"),
+  ];
+  try {
+    const req = createRequire(import.meta.url);
+    const resolvedEntry = req.resolve("@electric-sql/pglite");
+    candidateDirs.unshift(path.dirname(resolvedEntry));
+  } catch {
+    // Fallback to cwd-relative node_modules candidates
+  }
+
+  for (const dir of candidateDirs) {
+    const wasmPath = path.join(dir, "pglite.wasm");
+    const dataPath = path.join(dir, "pglite.data");
+    if (fs.existsSync(wasmPath) && fs.existsSync(dataPath)) {
+      try {
+        const wasmBytes = fs.readFileSync(wasmPath);
+        const dataBytes = fs.readFileSync(dataPath);
+        return {
+          wasmModule: new WebAssembly.Module(wasmBytes),
+          fsBundle: new Blob([dataBytes]),
+        };
+      } catch {
+        // Try next candidate or default loader
+      }
+    }
+  }
+  return undefined;
+}
+
+function createPgliteInstance(dataDir?: string): PGlite {
+  if (dataDir) {
+    return new PGlite(dataDir);
+  }
+  if (process.env.VERCEL) {
+    const explicitOpts = loadExplicitPgliteOptions();
+    if (explicitOpts) {
+      return new PGlite(explicitOpts);
+    }
+  }
+  return new PGlite();
+}
 
 class PGlitePoolAdapter {
   private db: PGlite;
@@ -15,7 +61,7 @@ class PGlitePoolAdapter {
   constructor(dataDir?: string) {
     this.dataDir = dataDir;
     this.cleanStalePid();
-    this.db = dataDir ? new PGlite(dataDir) : new PGlite();
+    this.db = createPgliteInstance(dataDir);
   }
 
   private cleanStalePid(): void {
@@ -52,7 +98,7 @@ class PGlitePoolAdapter {
           // Final fallback to in-memory PGlite so server never crashes
         }
       }
-      this.db = new PGlite();
+      this.db = createPgliteInstance();
       await this.db.waitReady;
       this.readyChecked = true;
     }

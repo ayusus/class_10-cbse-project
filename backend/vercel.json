@@ -1,9 +1,10 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "functions": {
     "api/index.ts": {
       "maxDuration": 30,
-      "includeFiles": "node_modules/@electric-sql/pglite/dist/**"
+      "includeFiles": "node_modules/@electric-sql/pglite/dist/pglite.*"
     }
   },
   "rewrites": [
