@@ -316,7 +316,14 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
     credentials: true,
     methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || origin.endsWith(".run.app") || origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:")) {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        origin.endsWith(".run.app") ||
+        origin.endsWith(".vercel.app") ||
+        origin.startsWith("http://localhost:") ||
+        origin.startsWith("http://127.0.0.1:")
+      ) {
         return callback(null, true);
       }
       return callback(new Error("Origin is not allowed by CORS."), false);
@@ -377,6 +384,15 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       code: "INTERNAL_ERROR",
       ...(config.NODE_ENV === "development" ? { details: error instanceof Error ? error.message : "Unknown error" } : {}),
     } satisfies ErrorBody);
+  });
+
+  app.get("/", async (_request, reply) => {
+    return reply.send({
+      status: "ok",
+      service: "cbse-class10-prep-api",
+      health: "/health",
+      docs: "/api/v1/catalog",
+    });
   });
 
   app.get("/health", async (_request, reply) => {

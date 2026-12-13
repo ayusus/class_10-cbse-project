@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,7 +7,16 @@ import { getAllowedQuestionTypes, getBoardPaperBlueprint } from "./cbseBlueprint
 import { PYQ_BANK } from "./pyqBank.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ASSETS_DIR = path.resolve(__dirname, "../../public/assets/aistudio");
+function resolveAssetsDir(): string {
+  const candidates = [
+    path.resolve(__dirname, "../../public/assets/aistudio"),
+    path.resolve(__dirname, "../../../public/assets/aistudio"),
+    path.resolve(process.cwd(), "public/assets/aistudio"),
+    path.resolve(process.cwd(), "../public/assets/aistudio"),
+  ];
+  return candidates.find((dir) => existsSync(dir)) ?? candidates[0]!;
+}
+const ASSETS_DIR = resolveAssetsDir();
 
 export const QUESTION_TYPES = [
   "MCQ",

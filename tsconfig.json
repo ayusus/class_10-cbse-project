@@ -16,6 +16,6 @@
       "@backend/*": ["./backend/src/*"]
     }
   },
-  "include": ["src", "server.ts", "backend/src"],
+  "include": ["src", "api", "server.ts", "backend/src"],
   "exclude": ["node_modules", "dist", "backend/test"]
 }

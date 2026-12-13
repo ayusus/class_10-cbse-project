@@ -1,13 +1,10 @@
 import { PGlite } from "@electric-sql/pglite";
 import fs from "node:fs";
-import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import { catalog } from "./catalog.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { INITIAL_SCHEMA_SQL } from "./schemaSql.js";
 
 class PGlitePoolAdapter {
   private db: PGlite;
@@ -135,6 +132,10 @@ class PGlitePoolAdapter {
 }
 
 export function createPglitePool(): Pool {
+  // On Vercel serverless functions, use fast in-memory PGlite to avoid /tmp lock collisions across concurrent lambdas
+  if (process.env.VERCEL) {
+    return new PGlitePoolAdapter() as unknown as Pool;
+  }
   const uid = typeof process.getuid === "function" ? process.getuid() : "local";
   const dataDir = path.join(os.tmpdir(), `cbse-pglite-data-${uid}`);
   return new PGlitePoolAdapter(dataDir) as unknown as Pool;
@@ -174,8 +175,7 @@ export async function createResilientPool(connectionString: string): Promise<Poo
 }
 
 export async function initializeDatabase(pool: Pool): Promise<void> {
-  const migrationPath = path.resolve(__dirname, "../migrations/001_initial.sql");
-  const sql = await readFile(migrationPath, "utf8");
+  const sql = INITIAL_SCHEMA_SQL;
 
   if (pool instanceof PGlitePoolAdapter) {
     await pool.exec(sql);
