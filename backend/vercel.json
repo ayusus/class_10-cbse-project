@@ -1,8 +1,12 @@
 {
+  "version": 2,
   "functions": {
-    "src/server.ts": {
+    "api/index.ts": {
       "maxDuration": 30,
       "includeFiles": "node_modules/@electric-sql/pglite/dist/**"
     }
-  }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/api" }
+  ]
 }

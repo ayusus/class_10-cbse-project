@@ -395,6 +395,15 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
     });
   });
 
+  app.get("/api", async (_request, reply) => {
+    return reply.send({
+      status: "ok",
+      service: "cbse-class10-prep-api",
+      health: "/health",
+      docs: "/api/v1/catalog",
+    });
+  });
+
   app.get("/health", async (_request, reply) => {
     await pool.query("SELECT 1");
     return reply.send({ status: "ok", service: "cbse-class10-prep-api", timestamp: new Date().toISOString() });
