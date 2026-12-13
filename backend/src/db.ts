@@ -11,7 +11,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 class PGlitePoolAdapter {
   private db: PGlite;
-  private readonly dataDir?: string;
+  private readonly dataDir?: string | undefined;
   private lock: Promise<void> = Promise.resolve();
   private readyChecked = false;
 

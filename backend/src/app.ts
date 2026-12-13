@@ -563,7 +563,8 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
   });
 
   app.get("/api/v1/chapters", { preHandler: [app.authenticate] }, async (request, reply) => {
-    const query = z.object({ subjectId: z.string().optional(), dueOnly: booleanQuerySchema.default("false") }).parse(request.query);
+    const query = z.object({ subjectId: z.string().optional(), dueOnly: booleanQuerySchema.optional() }).parse(request.query);
+    const dueOnly = query.dueOnly ?? false;
     const profile = await getProfile(pool, userId(request));
     const selected = getSelectedSubjectIds(String(profile.second_language));
     if (query.subjectId && !selected.includes(query.subjectId)) {
@@ -575,7 +576,7 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       values.push(query.subjectId);
       filter += ` AND c.subject_id = $${values.length}`;
     }
-    if (query.dueOnly) filter += " AND p.next_review_at <= CURRENT_DATE";
+    if (dueOnly) filter += " AND p.next_review_at <= CURRENT_DATE";
     const result = await pool.query(
       `SELECT c.id, c.subject_id, s.name AS subject_name, c.unit_name, c.unit_marks, c.name, c.high_yield,
               c.deleted_note, COALESCE(p.completed, false) AS completed, COALESCE(p.confidence, 'Shaky') AS confidence,
@@ -825,10 +826,11 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       bookmarked: booleanQuerySchema.optional(),
       mathsLevel: z.enum(["Standard", "Basic", "Both"]).optional(),
       search: z.string().trim().max(200).optional(),
-      includeAnswers: booleanQuerySchema.default("true"),
+      includeAnswers: booleanQuerySchema.optional(),
       limit: z.coerce.number().int().min(1).max(200).default(100),
       offset: z.coerce.number().int().min(0).default(0),
     }).parse(request.query);
+    const includeAnswers = query.includeAnswers ?? true;
     const profile = await getProfile(pool, userId(request));
     const selected = getSelectedSubjectIds(String(profile.second_language));
     if (query.subjectId && !selected.includes(query.subjectId)) throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Subject is not selected on this profile.");
@@ -865,7 +867,7 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       params,
     );
     return reply.send({
-      questions: result.rows.map((row) => questionPublic(row as Record<string, unknown>, query.includeAnswers)),
+      questions: result.rows.map((row) => questionPublic(row as Record<string, unknown>, includeAnswers)),
       limit: query.limit,
       offset: query.offset,
       count: result.rowCount ?? 0,

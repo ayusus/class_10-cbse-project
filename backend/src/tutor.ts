@@ -12,9 +12,9 @@ export type TutorChatInput = {
   message: string;
   history: TutorMessage[];
   mode: "general" | "test_analysis" | "weakness_plan" | "explain_chapter" | "pyq_help";
-  subjectId?: string;
-  chapterId?: string;
-  questionId?: string;
+  subjectId?: string | undefined;
+  chapterId?: string | undefined;
+  questionId?: string | undefined;
   recentQuizSummary?: {
     mode: string;
     totalQuestions: number;
@@ -23,7 +23,7 @@ export type TutorChatInput = {
     totalMarks: number;
     avgSeconds: number;
     weakChapters: string[];
-  };
+  } | undefined;
 };
 
 function getGeminiClient(): GoogleGenAI {

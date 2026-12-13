@@ -9,10 +9,10 @@ import {
 
 export type AiQuizRequest = {
   subjectId: string;
-  chapterId?: string;
-  chapterIds?: string[];
-  languageSection?: LanguageSectionKey;
-  languageSections?: LanguageSectionKey[];
+  chapterId?: string | undefined;
+  chapterIds?: string[] | undefined;
+  languageSection?: LanguageSectionKey | undefined;
+  languageSections?: LanguageSectionKey[] | undefined;
   mathLevel: "Standard" | "Basic";
   mode: "quiz" | "paper";
   difficulty: "NCERT Direct" | "Board Standard" | "High Competency";
@@ -29,7 +29,7 @@ export type AiGeneratedQuestion = {
   marks: 1 | 2 | 3 | 4 | 5 | 6;
   sectionLabel: string;
   prompt: string;
-  passage?: string;
+  passage?: string | undefined;
   options: string[];
   correctIndex: number | null;
   answer: string;
@@ -332,7 +332,7 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
     return {
       id: `ai-${Date.now()}-${idx + 1}`,
       subjectId: input.subjectId,
-      chapterId: selectedChapters.length === 1 ? selectedChapters[0].id : null,
+      chapterId: selectedChapters.length === 1 ? (selectedChapters[0]?.id ?? null) : null,
       chapterTitle: String(q.chapterTitle || selectedChapters[0]?.name || subject.name),
       questionType: qType,
       marks: validMarks,

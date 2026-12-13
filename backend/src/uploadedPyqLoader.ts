@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalog } from "./catalog.js";
-import { BOARD_PAPER_BLUEPRINTS, getAllowedQuestionTypes } from "./cbseBlueprints.js";
+import { getAllowedQuestionTypes, getBoardPaperBlueprint } from "./cbseBlueprints.js";
 import { PYQ_BANK } from "./pyqBank.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,10 +50,10 @@ export type ArchivePyqItem = {
   year: string;
   prompt: string;
   options: string[];
-  correctIndex?: number | null;
-  answer?: string;
-  markingScheme?: string[];
-  passage?: string;
+  correctIndex?: number | null | undefined;
+  answer?: string | undefined;
+  markingScheme?: string[] | undefined;
+  passage?: string | undefined;
   isInTextFact: boolean;
   origin: "uploaded" | "curated";
 };
@@ -231,12 +231,12 @@ function extractOptionsFromPrompt(text: string, questionType: QuestionTypeKey): 
     const isTableRow = trimmed.includes("|");
     const optMatch = !isTableRow ? trimmed.match(/^(?:\(([A-Da-d])\)|([A-Da-d])[.)])\s+(.+)$/) : null;
     const numOptMatch = inOptions && !isTableRow ? trimmed.match(/^([1-4])[.)]\s+(.+)$/) : null;
-    if (optMatch) {
+    if (optMatch?.[3]) {
       inOptions = true;
       optionLines.push(optMatch[3].trim());
       continue;
     }
-    if (numOptMatch) {
+    if (numOptMatch?.[2]) {
       optionLines.push(numOptMatch[2].trim());
       continue;
     }
@@ -399,9 +399,9 @@ function parseMarkdownPyqs(raw: string, subjectId: string, subjectLabel: string)
     if (!rawText) return;
 
     const sourceMatch = rawText.match(/\((CBSE[^)]+)\)/i);
-    const source = sourceMatch ? sourceMatch[1].trim() : "CBSE Board PYQ";
+    const source = sourceMatch?.[1]?.trim() ?? "CBSE Board PYQ";
     const yearMatch = source.match(/(20\d{2}(?:-\d{2})?)/);
-    const year = yearMatch ? yearMatch[1] : "Board PYQ";
+    const year = yearMatch?.[1] ?? "Board PYQ";
 
     const chapterTitle = isSstHierarchy ? (h3 || h2) : h2;
     const activeSubtopic = isSstHierarchy ? subtopic : h3;
@@ -497,8 +497,8 @@ function parseMarkdownPyqs(raw: string, subjectId: string, subjectLabel: string)
       flush();
       inOptionsBlock = false;
       numberedOptionsSeen = 0;
-      currentNum = qMatch[1];
-      currentLines = [qMatch[2]];
+      currentNum = qMatch[1] ?? null;
+      currentLines = [qMatch[2] ?? ""];
       continue;
     }
     if (currentNum && trimmed !== "---") {
@@ -589,18 +589,18 @@ export async function getUploadedPyqArchive(): Promise<ArchivePyqItem[]> {
 
 export type ArchiveFilterParams = {
   allowedSubjects: string[];
-  subjectId?: string;
-  chapterId?: string;
-  chapterIds?: string[];
-  languageSection?: LanguageSectionKey;
-  languageSections?: LanguageSectionKey[];
-  questionType?: QuestionTypeKey;
-  marks?: number;
-  search?: string;
-  includeInTextFacts?: boolean;
+  subjectId?: string | undefined;
+  chapterId?: string | undefined;
+  chapterIds?: string[] | undefined;
+  languageSection?: LanguageSectionKey | undefined;
+  languageSections?: LanguageSectionKey[] | undefined;
+  questionType?: QuestionTypeKey | undefined;
+  marks?: number | undefined;
+  search?: string | undefined;
+  includeInTextFacts?: boolean | undefined;
 };
 
-export async function queryUploadedPyqs(params: ArchiveFilterParams & { limit?: number; offset?: number }) {
+export async function queryUploadedPyqs(params: ArchiveFilterParams & { limit?: number | undefined; offset?: number | undefined }) {
   const archive = await getUploadedPyqArchive();
   const allowed = new Set(params.allowedSubjects);
   const scoped = archive.filter((item) => allowed.has(item.subjectId));
@@ -697,7 +697,9 @@ function shuffle<T>(arr: T[]): T[] {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
+    const tmp = copy[i]!;
+    copy[i] = copy[j]!;
+    copy[j] = tmp;
   }
   return copy;
 }
@@ -705,11 +707,11 @@ function shuffle<T>(arr: T[]): T[] {
 export async function buildCustomUploadedQuiz(params: {
   allowedSubjects: string[];
   subjectId: string;
-  chapterId?: string;
-  chapterIds?: string[];
-  languageSection?: LanguageSectionKey;
-  languageSections?: LanguageSectionKey[];
-  includeInTextFacts?: boolean;
+  chapterId?: string | undefined;
+  chapterIds?: string[] | undefined;
+  languageSection?: LanguageSectionKey | undefined;
+  languageSections?: LanguageSectionKey[] | undefined;
+  includeInTextFacts?: boolean | undefined;
   counts: Partial<Record<QuestionTypeKey, number>>;
 }): Promise<{
   questions: ArchivePyqItem[];
@@ -779,8 +781,8 @@ export async function buildBoardPaperFromPyqs(params: {
   allowedSubjects: string[];
   subjectId: string;
   mathLevel: "Standard" | "Basic";
-  chapterIds?: string[];
-  includeInTextFacts?: boolean;
+  chapterIds?: string[] | undefined;
+  includeInTextFacts?: boolean | undefined;
 }): Promise<{
   title: string;
   subjectLabel: string;
@@ -800,7 +802,7 @@ export async function buildBoardPaperFromPyqs(params: {
 }> {
   const archive = await getUploadedPyqArchive();
   const allowed = new Set(params.allowedSubjects);
-  const blueprint = BOARD_PAPER_BLUEPRINTS[params.subjectId] ?? BOARD_PAPER_BLUEPRINTS.science;
+  const blueprint = getBoardPaperBlueprint(params.subjectId);
   const subject = catalog.subjects.find((s) => s.id === params.subjectId);
   const subjectLabel =
     params.subjectId === "math"
@@ -921,9 +923,9 @@ export async function buildBoardPaperFromPyqs(params: {
 
 export async function findRelevantArchivePyqs(params: {
   allowedSubjects: string[];
-  subjectId?: string;
+  subjectId?: string | undefined;
   queryText: string;
-  limit?: number;
+  limit?: number | undefined;
 }): Promise<ArchivePyqItem[]> {
   const archive = await getUploadedPyqArchive();
   const allowed = new Set(params.allowedSubjects);

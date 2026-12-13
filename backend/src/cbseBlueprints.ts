@@ -20,7 +20,17 @@ export type SubjectCbseBlueprint = {
   sections: BoardPaperSlot[];
 };
 
-export const ALLOWED_TYPES_BY_SUBJECT: Record<string, QuestionTypeKey[]> = {
+export type SubjectBlueprintId =
+  | "math"
+  | "science"
+  | "sst"
+  | "english"
+  | "hindi-a"
+  | "hindi-b"
+  | "french"
+  | "sanskrit";
+
+export const ALLOWED_TYPES_BY_SUBJECT: Record<SubjectBlueprintId, QuestionTypeKey[]> = {
   math: ["MCQ", "Assertion-Reasoning", "2-Marker", "3-Marker", "5-Marker", "Case-Study", "Competency"],
   science: ["MCQ", "Assertion-Reasoning", "2-Marker", "3-Marker", "5-Marker", "Case-Study", "Competency"],
   sst: ["MCQ", "Assertion-Reasoning", "Picture-Based", "2-Marker", "3-Marker", "5-Marker", "Case-Study", "Competency"],
@@ -32,14 +42,18 @@ export const ALLOWED_TYPES_BY_SUBJECT: Record<string, QuestionTypeKey[]> = {
 };
 
 export function getAllowedQuestionTypes(subjectId: string): QuestionTypeKey[] {
-  return ALLOWED_TYPES_BY_SUBJECT[subjectId] ?? ALLOWED_TYPES_BY_SUBJECT.science;
+  return (ALLOWED_TYPES_BY_SUBJECT as Partial<Record<string, QuestionTypeKey[]>>)[subjectId] ?? ALLOWED_TYPES_BY_SUBJECT.science;
 }
 
 export function subjectAllowsAssertionReasoning(subjectId: string): boolean {
   return getAllowedQuestionTypes(subjectId).includes("Assertion-Reasoning");
 }
 
-export const BOARD_PAPER_BLUEPRINTS: Record<string, SubjectCbseBlueprint> = {
+export function getBoardPaperBlueprint(subjectId: string): SubjectCbseBlueprint {
+  return (BOARD_PAPER_BLUEPRINTS as Partial<Record<string, SubjectCbseBlueprint>>)[subjectId] ?? BOARD_PAPER_BLUEPRINTS.science;
+}
+
+export const BOARD_PAPER_BLUEPRINTS: Record<SubjectBlueprintId, SubjectCbseBlueprint> = {
   math: {
     subjectId: "math",
     maxMarks: 80,
