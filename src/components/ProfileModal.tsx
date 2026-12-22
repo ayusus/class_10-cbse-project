@@ -242,7 +242,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           )}
 
           {/* =============================================================== */}
-          {/* TAB 1: APPEARANCE & 10 COLOR THEMES                             */}
+          {/* TAB 1: APPEARANCE & 30 COLOR THEMES (20 DARK + 10 LIGHT)          */}
           {/* =============================================================== */}
           {activeTab === "appearance" && (
             <div className="space-y-6">
@@ -250,15 +250,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[17px] font-bold text-[var(--text-primary)]">
-                      Dark Study Themes (8)
+                      Dark Mode ({darkThemes.length})
                     </h3>
                     <p className="text-[13px] text-[var(--text-muted)]">
-                      Low-glare dark academic palettes saved automatically to your browser
+                      20 low-glare dark academic palettes saved automatically to your browser
                     </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {darkThemes.map((theme) => {
                     const selected = settings.themeId === theme.id;
                     return (
@@ -319,14 +319,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <div className="space-y-3 pt-4 border-t border-[var(--border-hairline)]">
                 <div>
                   <h3 className="text-[17px] font-bold text-[var(--text-primary)]">
-                    Light Paper Themes (2)
+                    Light Mode ({lightThemes.length})
                   </h3>
                   <p className="text-[13px] text-[var(--text-muted)]">
-                    High-contrast daylight study themes for bright rooms
+                    10 high-contrast daylight paper themes for bright rooms
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {lightThemes.map((theme) => {
                     const selected = settings.themeId === theme.id;
                     return (

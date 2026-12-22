@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Download,
   FileSpreadsheet,
   FileText,
   Loader2,
@@ -12,6 +13,7 @@ import {
   Pause,
   Play,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -19,8 +21,14 @@ import {
   XCircle,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CbsePrintSheet } from "@/components/CbsePrintSheet";
 import { MathText } from "@/components/MathText";
-import { api } from "@/lib/api";
+import { api, ApiClientError } from "@/lib/api";
+import {
+  downloadCbseMarkingSchemeDocx,
+  downloadCbsePaperDocx,
+  type DocxPaperInput,
+} from "@/lib/docxPaperExport";
 import {
   formatSubjectLabel,
   getAllowedQuestionTypes,
@@ -68,13 +76,20 @@ interface ActiveQuizItem {
   sectionInstruction?: string;
   questionNumber?: number;
   passage?: string;
+  passageHindi?: string;
   prompt: string;
+  promptHindi?: string;
   options: string[];
+  optionsHindi?: string[];
+  visuallyImpairedPrompt?: string;
+  visuallyImpairedPromptHindi?: string;
   correctIndex: number | null;
   answer?: string;
   markingScheme: string[];
   guidelineNote?: string;
 }
+
+const EMPTY_CHAPTER_IDS: string[] = [];
 
 interface SessionResult {
   question: ActiveQuizItem;
@@ -233,10 +248,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     defaultCountsForSubject(activeSubjects[1] ?? activeSubjects[0] ?? "math"),
   );
 
-  // AI-specific options
+  // AI & Paper Export options
   const [aiOutputMode, setAiOutputMode] = useState<"quiz" | "paper">("quiz");
   const [aiExactBoardPaper, setAiExactBoardPaper] = useState<boolean>(false);
   const [aiDifficulty, setAiDifficulty] = useState<"NCERT Direct" | "Board Standard" | "High Competency">("Board Standard");
+  const [paperStyle, setPaperStyle] = useState<"sqp" | "board_exam">("sqp");
+  const [bilingualHindi, setBilingualHindi] = useState<boolean>(false);
+  const [includeVisuallyImpaired, setIncludeVisuallyImpaired] = useState<boolean>(false);
 
   // SST-only option: include NCERT in-text definitions & extra facts
   const [sstIncludeInTextFacts, setSstIncludeInTextFacts] = useState<boolean>(defaultSstIncludeInText);
@@ -251,6 +269,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   // Active quiz / generated paper state
   const [generating, setGenerating] = useState(false);
+  const [aiProgressLabel, setAiProgressLabel] = useState<string | null>(null);
+  const [exportingDocx, setExportingDocx] = useState<"paper" | "ms" | null>(null);
+  const [printMode, setPrintMode] = useState<"paper" | "ms">("paper");
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [quizTitle, setQuizTitle] = useState("");
   const [paperSubtitle, setPaperSubtitle] = useState("");
@@ -327,7 +348,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     [selectedChapterIds, chapterById],
   );
 
-  const effectiveChapterIds = syllabusScope === "full" ? [] : selectedChapterIds;
+  const effectiveChapterIds = useMemo(
+    () => (syllabusScope === "full" ? EMPTY_CHAPTER_IDS : selectedChapterIds),
+    [syllabusScope, selectedChapterIds],
+  );
+  const effectiveChapterKey = effectiveChapterIds.join(",");
 
   // Reset counts strictly to CBSE-allowed types when subject changes
   const handleSelectSubject = (newSubj: string) => {
@@ -357,10 +382,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   useEffect(() => {
     let active = true;
     setLoadingFacets(true);
+    const chapterIds = effectiveChapterKey ? effectiveChapterKey.split(",") : undefined;
     api
       .getPyqArchive({
         subjectId: effectiveSubject,
-        chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
+        chapterIds,
         includeInTextFacts: isSst ? sstIncludeInTextFacts : undefined,
         secondLanguage: profile.secondLanguage,
         limit: 1,
@@ -378,7 +404,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     return () => {
       active = false;
     };
-  }, [effectiveSubject, effectiveChapterIds, isSst, sstIncludeInTextFacts, profile.secondLanguage]);
+  }, [effectiveSubject, effectiveChapterKey, isSst, sstIncludeInTextFacts, profile.secondLanguage]);
 
   // Apply external launch config (from Today / Syllabus / Material / Archive)
   useEffect(() => {
@@ -543,56 +569,318 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           `Built CBSE PYQ Board Paper (${items.length} questions, ${res.actualMarks} marks, ${res.sections.length} sections).`,
         );
       } else if (source === "ai") {
-        const res: AiGeneratedPaperResponse = await api.generateAiQuiz({
-          subjectId: effectiveSubject,
-          chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
-          mode: aiExactBoardPaper ? "paper" : aiOutputMode,
-          exactBoardStructure: aiExactBoardPaper,
-          difficulty: aiDifficulty,
-          includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
-          counts: aiExactBoardPaper ? {} : cleanCounts,
-          profileContext,
-        });
-        if (!Array.isArray(res?.questions) || res.questions.length === 0) {
+        const isConfigError = (err: unknown) =>
+          err instanceof ApiClientError &&
+          (err.code === "AI_NOT_CONFIGURED" || err.code === "AI_AUTH_INVALID" || err.status === 422);
+
+        const callBatchWithRetry = async (payload: Parameters<typeof api.generateAiQuiz>[0]) => {
+          try {
+            return await api.generateAiQuiz(payload);
+          } catch (err) {
+            if (isConfigError(err)) throw err;
+            await new Promise((r) => setTimeout(r, 700));
+            return await api.generateAiQuiz(payload);
+          }
+        };
+
+        let mergedQuestions: ActiveQuizItem[] = [];
+        let finalTitle = "";
+        let finalInstructions: string[] = [];
+
+        if (aiExactBoardPaper) {
+          setAiProgressLabel("Loading official CBSE blueprint...");
+          const bp = await api.getBlueprint(effectiveSubject);
+          finalTitle = `CBSE Class 10 ${formatSubjectLabel(effectiveSubject, profile.mathLevel)} Board Question Paper`;
+          finalInstructions = bp.generalInstructions;
+
+          // Group blueprint slots into small fast batches (<=8–10 questions per request) to prevent 504 timeouts
+          const batches: Array<{ slotIndices: number[]; label: string; slotStartQ: number }> = [];
+          let runningQ = 1;
+          let currentIndices: number[] = [];
+          let currentCount = 0;
+          let currentStartQ = 1;
+          let currentLabel = "";
+
+          bp.sections.forEach((slot, idx) => {
+            const slotLabel = slot.sectionCode || slot.sectionTitle;
+            if (slot.count > 10) {
+              if (currentIndices.length > 0) {
+                batches.push({ slotIndices: currentIndices, label: currentLabel, slotStartQ: currentStartQ });
+                currentIndices = [];
+                currentCount = 0;
+              }
+              batches.push({ slotIndices: [idx], label: slotLabel, slotStartQ: runningQ });
+            } else if (currentCount > 0 && currentCount + slot.count > 10) {
+              batches.push({ slotIndices: currentIndices, label: currentLabel, slotStartQ: currentStartQ });
+              currentIndices = [idx];
+              currentCount = slot.count;
+              currentStartQ = runningQ;
+              currentLabel = slotLabel;
+            } else {
+              if (currentIndices.length === 0) {
+                currentStartQ = runningQ;
+                currentLabel = slotLabel;
+              } else if (!currentLabel.includes(slotLabel)) {
+                currentLabel = `${currentLabel} & ${slotLabel}`;
+              }
+              currentIndices.push(idx);
+              currentCount += slot.count;
+            }
+            runningQ += slot.count;
+          });
+          if (currentIndices.length > 0) {
+            batches.push({ slotIndices: currentIndices, label: currentLabel, slotStartQ: currentStartQ });
+          }
+
+          const batchResults: Array<{ order: number; items: ActiveQuizItem[] }> = [];
+          let completed = 0;
+          setAiProgressLabel(`Generating ${batches[0]?.label || "Section A"}... (0/${batches.length} batches)`);
+
+          // Probe first batch first so missing GEMINI_API_KEY fails immediately instead of firing multiple requests
+          const firstBatch = batches[0];
+          if (firstBatch) {
+            const firstRes = await callBatchWithRetry({
+              subjectId: effectiveSubject,
+              chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
+              mode: "paper",
+              exactBoardStructure: true,
+              paperStyle,
+              bilingualHindi,
+              includeVisuallyImpaired,
+              difficulty: aiDifficulty,
+              includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
+              counts: {},
+              slotIndices: firstBatch.slotIndices,
+              profileContext,
+            });
+            completed += 1;
+            batchResults.push({
+              order: 0,
+              items: (firstRes.questions ?? []).map((q, qIdx) => ({
+                id: `${q.id}-b0-${qIdx}`,
+                subjectId: q.subjectId,
+                chapterId: q.chapterId,
+                chapterTitle: q.chapterTitle,
+                questionType: q.questionType,
+                marks: q.marks,
+                sourceLabel: `AI CBSE ${aiDifficulty}`,
+                sectionCode: q.sectionLabel,
+                sectionTitle: q.sectionLabel,
+                questionNumber: firstBatch.slotStartQ + qIdx,
+                passage: typeof q.passage === "string" ? q.passage : undefined,
+                passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
+                prompt: String(q.prompt ?? ""),
+                promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+                options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
+                optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
+                visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
+                visuallyImpairedPromptHindi: typeof q.visuallyImpairedPromptHindi === "string" ? q.visuallyImpairedPromptHindi : undefined,
+                correctIndex: q.correctIndex,
+                answer: typeof q.answer === "string" ? q.answer : undefined,
+                markingScheme: Array.isArray(q.markingScheme)
+                  ? q.markingScheme.map((s) => String(s ?? ""))
+                  : [],
+                guidelineNote: q.cbseGuidelineNote,
+              })),
+            });
+            setAiProgressLabel(`Completed ${firstBatch.label} (${completed}/${batches.length} batches)...`);
+          }
+
+          // Run remaining batches with concurrency = 2
+          const remaining = batches.slice(1).map((b, i) => ({ batch: b, order: i + 1 }));
+          for (let i = 0; i < remaining.length; i += 2) {
+            const chunk = remaining.slice(i, i + 2);
+            setAiProgressLabel(
+              `Generating ${chunk.map((c) => c.batch.label).join(", ")}... (${completed}/${batches.length} ready)`,
+            );
+            const settled = await Promise.all(
+              chunk.map(async ({ batch, order }) => {
+                const bRes = await callBatchWithRetry({
+                  subjectId: effectiveSubject,
+                  chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
+                  mode: "paper",
+                  exactBoardStructure: true,
+                  paperStyle,
+                  bilingualHindi,
+                  includeVisuallyImpaired,
+                  difficulty: aiDifficulty,
+                  includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
+                  counts: {},
+                  slotIndices: batch.slotIndices,
+                  profileContext,
+                });
+                return {
+                  order,
+                  items: (bRes.questions ?? []).map((q, qIdx) => ({
+                    id: `${q.id}-b${order}-${qIdx}`,
+                    subjectId: q.subjectId,
+                    chapterId: q.chapterId,
+                    chapterTitle: q.chapterTitle,
+                    questionType: q.questionType,
+                    marks: q.marks,
+                    sourceLabel: `AI CBSE ${aiDifficulty}`,
+                    sectionCode: q.sectionLabel,
+                    sectionTitle: q.sectionLabel,
+                    questionNumber: batch.slotStartQ + qIdx,
+                    passage: typeof q.passage === "string" ? q.passage : undefined,
+                    passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
+                    prompt: String(q.prompt ?? ""),
+                    promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+                    options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
+                    optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
+                    visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
+                    visuallyImpairedPromptHindi: typeof q.visuallyImpairedPromptHindi === "string" ? q.visuallyImpairedPromptHindi : undefined,
+                    correctIndex: q.correctIndex,
+                    answer: typeof q.answer === "string" ? q.answer : undefined,
+                    markingScheme: Array.isArray(q.markingScheme)
+                      ? q.markingScheme.map((s) => String(s ?? ""))
+                      : [],
+                    guidelineNote: q.cbseGuidelineNote,
+                  })),
+                };
+              }),
+            );
+            completed += chunk.length;
+            batchResults.push(...settled);
+          }
+
+          batchResults.sort((a, b) => a.order - b.order);
+          mergedQuestions = batchResults.flatMap((r) => r.items).map((q, idx) => ({
+            ...q,
+            questionNumber: idx + 1,
+          }));
+        } else if (totalSelectedQuestions > 10) {
+          // Split large custom AI quizzes into <=10-question batches to avoid gateway timeouts
+          const countBatches: QuizBlueprintCounts[] = [];
+          let currentBatch: QuizBlueprintCounts = {};
+          let currentSize = 0;
+          for (const [k, rawVal] of Object.entries(cleanCounts)) {
+            let left = Number(rawVal ?? 0);
+            const qt = k as QuestionTypeKey;
+            while (left > 0) {
+              const space = 10 - currentSize;
+              const take = Math.min(left, space);
+              currentBatch[qt] = (currentBatch[qt] ?? 0) + take;
+              currentSize += take;
+              left -= take;
+              if (currentSize >= 10) {
+                countBatches.push(currentBatch);
+                currentBatch = {};
+                currentSize = 0;
+              }
+            }
+          }
+          if (currentSize > 0) countBatches.push(currentBatch);
+
+          for (let bIdx = 0; bIdx < countBatches.length; bIdx += 1) {
+            setAiProgressLabel(`Generating batch ${bIdx + 1} of ${countBatches.length}...`);
+            const bRes = await callBatchWithRetry({
+              subjectId: effectiveSubject,
+              chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
+              mode: aiOutputMode,
+              exactBoardStructure: false,
+              paperStyle,
+              bilingualHindi,
+              includeVisuallyImpaired,
+              difficulty: aiDifficulty,
+              includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
+              counts: countBatches[bIdx],
+              profileContext,
+            });
+            if (bIdx === 0) {
+              finalTitle = bRes.title || "CBSE Class 10 AI Practice";
+              finalInstructions = Array.isArray(bRes.generalInstructions) ? bRes.generalInstructions : [];
+            }
+            mergedQuestions.push(
+              ...(bRes.questions ?? []).map((q, qIdx) => ({
+                id: `${q.id}-c${bIdx}-${qIdx}`,
+                subjectId: q.subjectId,
+                chapterId: q.chapterId,
+                chapterTitle: q.chapterTitle,
+                questionType: q.questionType,
+                marks: q.marks,
+                sourceLabel: `AI CBSE ${aiDifficulty}`,
+                sectionCode: q.sectionLabel,
+                sectionTitle: q.sectionLabel,
+                passage: typeof q.passage === "string" ? q.passage : undefined,
+                passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
+                prompt: String(q.prompt ?? ""),
+                promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+                options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
+                optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
+                visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
+                visuallyImpairedPromptHindi: typeof q.visuallyImpairedPromptHindi === "string" ? q.visuallyImpairedPromptHindi : undefined,
+                correctIndex: q.correctIndex,
+                answer: typeof q.answer === "string" ? q.answer : undefined,
+                markingScheme: Array.isArray(q.markingScheme)
+                  ? q.markingScheme.map((s) => String(s ?? ""))
+                  : [],
+                guidelineNote: q.cbseGuidelineNote,
+              })),
+            );
+          }
+          mergedQuestions = mergedQuestions.map((q, idx) => ({ ...q, questionNumber: idx + 1 }));
+        } else {
+          setAiProgressLabel("Generating CBSE questions with AI...");
+          const res: AiGeneratedPaperResponse = await callBatchWithRetry({
+            subjectId: effectiveSubject,
+            chapterIds: effectiveChapterIds.length > 0 ? effectiveChapterIds : undefined,
+            mode: aiOutputMode,
+            exactBoardStructure: false,
+            paperStyle,
+            bilingualHindi,
+            includeVisuallyImpaired,
+            difficulty: aiDifficulty,
+            includeInTextFacts: isSst ? sstIncludeInTextFacts : true,
+            counts: cleanCounts,
+            profileContext,
+          });
+          finalTitle = res.title || "CBSE Class 10 AI Practice";
+          finalInstructions = Array.isArray(res.generalInstructions) ? res.generalInstructions : [];
+          mergedQuestions = (res.questions ?? []).map((q, idx) => ({
+            id: q.id,
+            subjectId: q.subjectId,
+            chapterId: q.chapterId,
+            chapterTitle: q.chapterTitle,
+            questionType: q.questionType,
+            marks: q.marks,
+            sourceLabel: `AI CBSE ${aiDifficulty}`,
+            sectionCode: q.sectionLabel,
+            sectionTitle: q.sectionLabel,
+            questionNumber: idx + 1,
+            passage: typeof q.passage === "string" ? q.passage : undefined,
+            passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
+            prompt: String(q.prompt ?? ""),
+            promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+            options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
+            optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
+            visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
+            visuallyImpairedPromptHindi: typeof q.visuallyImpairedPromptHindi === "string" ? q.visuallyImpairedPromptHindi : undefined,
+            correctIndex: q.correctIndex,
+            answer: typeof q.answer === "string" ? q.answer : undefined,
+            markingScheme: Array.isArray(q.markingScheme)
+              ? q.markingScheme.map((s) => String(s ?? ""))
+              : [],
+            guidelineNote: q.cbseGuidelineNote,
+          }));
+        }
+
+        if (mergedQuestions.length === 0) {
           setBuilderError(
             "AI quiz generation returned no questions. Please check GEMINI_API_KEY configuration and try again.",
           );
           return;
         }
-        const items: ActiveQuizItem[] = res.questions.map((q, idx) => ({
-          id: q.id,
-          subjectId: q.subjectId,
-          chapterId: q.chapterId,
-          chapterTitle: q.chapterTitle,
-          questionType: q.questionType,
-          marks: q.marks,
-          sourceLabel: `AI CBSE ${aiDifficulty}`,
-          sectionCode: q.sectionLabel,
-          sectionTitle: q.sectionLabel,
-          questionNumber: idx + 1,
-          passage: typeof q.passage === "string" ? q.passage : undefined,
-          prompt: String(q.prompt ?? ""),
-          options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
-          correctIndex: q.correctIndex,
-          answer: typeof q.answer === "string" ? q.answer : undefined,
-          markingScheme: Array.isArray(q.markingScheme)
-            ? q.markingScheme.map((s) => String(s ?? ""))
-            : [],
-          guidelineNote: q.cbseGuidelineNote,
-        }));
-        const computedMarks =
-          typeof res.totalMarks === "number" && Number.isFinite(res.totalMarks)
-            ? res.totalMarks
-            : items.reduce((sum, item) => sum + Number(item.marks || 0), 0);
-        setQuizTitle(res.title || "CBSE Class 10 AI Practice");
+        const computedMarks = mergedQuestions.reduce((sum, item) => sum + Number(item.marks || 0), 0);
+        setQuizTitle(finalTitle || "CBSE Class 10 AI Practice");
         setPaperSubtitle(
           aiExactBoardPaper
             ? `CBSE Class 10 Official 80-Mark Board Paper · AI Generated (${aiDifficulty})`
             : `CBSE Class 10 · AI Generated (${aiDifficulty})`,
         );
         setPaperMaxMarks(computedMarks);
-        setPaperInstructions(Array.isArray(res.generalInstructions) ? res.generalInstructions : []);
-        setQuizItems(items);
+        setPaperInstructions(finalInstructions);
+        setQuizItems(mergedQuestions);
         setViewStyle(aiExactBoardPaper || aiOutputMode === "paper" ? "paper" : "interactive");
         setRevealedPaperIds({});
         setCurrentIdx(0);
@@ -605,7 +893,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         setBoardSecondsLeft(180 * 60);
         setBoardTimerRunning(aiExactBoardPaper);
         questionStartRef.current = Date.now();
-        onNotify(`Generated ${items.length} CBSE-aligned questions (${computedMarks} marks).`);
+        onNotify(`Generated ${mergedQuestions.length} CBSE-aligned questions (${computedMarks} marks).`);
       } else {
         const res = await api.generateCustomPyqQuiz({
           subjectId: effectiveSubject,
@@ -671,6 +959,78 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       setBuilderError(err instanceof Error ? err.message : "Could not generate quiz.");
     } finally {
       setGenerating(false);
+      setAiProgressLabel(null);
+    }
+  };
+
+  const buildDocxPayload = (): DocxPaperInput => ({
+    title: quizTitle || `CBSE Class 10 ${formatSubjectLabel(effectiveSubject, profile.mathLevel)}`,
+    subjectId: effectiveSubject,
+    subjectLabel: formatSubjectLabel(effectiveSubject, profile.mathLevel),
+    mathLevel: profile.mathLevel,
+    maxMarks: paperMaxMarks || quizItems.reduce((s, q) => s + q.marks, 0),
+    durationMinutes: Math.min(180, Math.max(30, Math.round((paperMaxMarks || 80) * 2.25))),
+    generalInstructions: paperInstructions,
+    questions: quizItems.map((q, idx) => ({
+      id: q.id,
+      subjectId: q.subjectId,
+      chapterTitle: q.chapterTitle,
+      questionType: q.questionType,
+      marks: q.marks,
+      sourceLabel: q.sourceLabel,
+      sectionCode: q.sectionCode,
+      sectionTitle: q.sectionTitle,
+      sectionInstruction: q.sectionInstruction,
+      questionNumber: q.questionNumber ?? idx + 1,
+      passage: q.passage,
+      passageHindi: q.passageHindi,
+      prompt: q.prompt,
+      promptHindi: q.promptHindi,
+      options: q.options,
+      optionsHindi: q.optionsHindi,
+      visuallyImpairedPrompt: q.visuallyImpairedPrompt,
+      visuallyImpairedPromptHindi: q.visuallyImpairedPromptHindi,
+      correctIndex: q.correctIndex,
+      answer: q.answer,
+      markingScheme: q.markingScheme,
+    })),
+    paperStyle,
+    bilingualHindi,
+    includeVisuallyImpaired,
+    setLabel: "SET-1",
+    seriesLabel: "Series: CBSE/X/2026-27",
+    sessionLabel: "2026-27",
+  });
+
+  const handlePrintPdf = (kind: "paper" | "ms") => {
+    if (quizItems.length === 0) return;
+    setPrintMode(kind);
+    window.setTimeout(() => {
+      document.body.classList.add("printing-cbse-paper");
+      try {
+        window.print();
+      } finally {
+        window.setTimeout(() => {
+          document.body.classList.remove("printing-cbse-paper");
+        }, 400);
+      }
+    }, 80);
+  };
+
+  const handleDownloadDocx = async (kind: "paper" | "ms") => {
+    if (quizItems.length === 0 || exportingDocx) return;
+    setExportingDocx(kind);
+    try {
+      const payload = buildDocxPayload();
+      const filename =
+        kind === "paper"
+          ? await downloadCbsePaperDocx(payload)
+          : await downloadCbseMarkingSchemeDocx(payload);
+      onNotify(`Downloaded official CBSE format ${kind === "paper" ? "Question Paper" : "Marking Scheme"}: ${filename}`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not export .DOCX file. Please try again.");
+    } finally {
+      setExportingDocx(null);
     }
   };
 
@@ -875,6 +1235,26 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               <MessageSquareText className="w-4 h-4" />
               <span>Analyze Test with Study Bot</span>
             </button>
+
+            <button
+              type="button"
+              disabled={exportingDocx !== null}
+              onClick={() => void handleDownloadDocx("paper")}
+              className="min-h-[46px] px-4 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[14px] font-semibold flex items-center gap-2 disabled:opacity-60"
+            >
+              {exportingDocx === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>Download .DOCX Paper</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={exportingDocx !== null}
+              onClick={() => void handleDownloadDocx("ms")}
+              className="min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[14px] font-semibold flex items-center gap-2 disabled:opacity-60"
+            >
+              {exportingDocx === "ms" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>Download MS .DOCX</span>
+            </button>
           </div>
         </div>
       </div>
@@ -924,17 +1304,56 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
             <button
               type="button"
+              onClick={() => handlePrintPdf("paper")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14px] font-semibold flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Save .PDF Paper</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handlePrintPdf("ms")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-indigo-600 dark:text-indigo-400 text-[14px] font-semibold flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" />
+              <span>MS .PDF</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={exportingDocx !== null}
+              onClick={() => void handleDownloadDocx("paper")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[14px] font-semibold flex items-center gap-1.5"
+            >
+              {exportingDocx === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>.DOCX Paper</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={exportingDocx !== null}
+              onClick={() => void handleDownloadDocx("ms")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-60 border border-[var(--border-hairline)] text-emerald-600 dark:text-emerald-400 text-[14px] font-semibold flex items-center gap-1.5"
+            >
+              {exportingDocx === "ms" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>MS .DOCX</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setViewStyle("interactive");
                 setCurrentIdx(0);
                 questionStartRef.current = Date.now();
               }}
-              className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14px] font-semibold"
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[14px] font-semibold"
             >
               Solve Question-by-Question
             </button>
           </div>
         </div>
+        <CbsePrintSheet paper={buildDocxPayload()} mode={printMode} />
 
         <article className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-6 sm:p-8 space-y-6">
           <header className="pb-5 border-b border-[var(--border-hairline)] space-y-2">
@@ -1116,7 +1535,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               <ArrowLeft className="w-4 h-4" />
               <span>Exit</span>
             </button>
-            {source === "board_pyq" && (
+            {(source === "board_pyq" || aiExactBoardPaper || aiOutputMode === "paper") && (
               <button
                 type="button"
                 onClick={() => setViewStyle("paper")}
@@ -1125,6 +1544,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 Full Paper View
               </button>
             )}
+            <button
+              type="button"
+              disabled={exportingDocx !== null}
+              onClick={() => void handleDownloadDocx("paper")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-emerald-600 dark:text-emerald-400 text-[13px] font-semibold flex items-center gap-1.5 disabled:opacity-60"
+            >
+              {exportingDocx === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>.DOCX</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-3">
@@ -1933,6 +2361,71 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           </div>
         )}
 
+        {/* Export Format Style Selector (SQP vs Official Board Examination) */}
+        {(source === "board_pyq" || source === "ai") && (
+          <div className="p-4 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
+                  Paper Export Format (.PDF & .DOCX)
+                </h3>
+                <p className="text-[13px] text-[var(--text-muted)]">
+                  Choose CBSE Sample Question Paper (SQP) layout or Official Board Examination booklet format
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPaperStyle("sqp")}
+                  className={`min-h-[38px] px-3.5 rounded-lg text-[13px] font-semibold transition-colors ${
+                    paperStyle === "sqp"
+                      ? "bg-indigo-600 text-white"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  Official SQP Format
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaperStyle("board_exam");
+                    setBilingualHindi(true);
+                    setIncludeVisuallyImpaired(true);
+                  }}
+                  className={`min-h-[38px] px-3.5 rounded-lg text-[13px] font-semibold transition-colors ${
+                    paperStyle === "board_exam"
+                      ? "bg-emerald-600 text-white"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  Board Exam Format (Hindi + VI)
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-[13px] text-[var(--text-secondary)]">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={bilingualHindi}
+                  onChange={(e) => setBilingualHindi(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span>Include Hindi (Devanagari) questions & section headers</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeVisuallyImpaired}
+                  onChange={(e) => setIncludeVisuallyImpaired(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+                <span>Include Visually Impaired candidate alternatives</span>
+              </label>
+            </div>
+          </div>
+        )}
+
         {builderError && (
           <div className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/40 text-red-600 dark:text-red-400 text-[14px]">
             {builderError}
@@ -1981,9 +2474,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   {source === "board_pyq"
                     ? "Assembling 80-Mark CBSE PYQ Paper..."
                     : source === "ai"
-                      ? aiExactBoardPaper
-                        ? "Generating Exact 80-Mark AI Board Paper..."
-                        : "Generating CBSE Paper with AI..."
+                      ? aiProgressLabel ||
+                        (aiExactBoardPaper
+                          ? "Generating Exact 80-Mark AI Board Paper..."
+                          : "Generating CBSE Paper with AI...")
                       : "Building Custom PYQ Quiz..."}
                 </span>
               </>

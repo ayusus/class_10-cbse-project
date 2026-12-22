@@ -74,6 +74,8 @@ export interface PaperItem {
   mathsLevel?: "Standard" | "Basic" | "Both";
   officialUrl: string;
   markingSchemeUrl?: string;
+  qpSets?: string[];
+  fileKind?: "pdf" | "zip";
   notes: string;
   status: PaperStatus;
   userNotes: string;
@@ -235,8 +237,13 @@ export interface AiGeneratedQuestion {
   marks: 1 | 2 | 3 | 4 | 5 | 6;
   sectionLabel: string;
   prompt: string;
+  promptHindi?: string;
   passage?: string;
+  passageHindi?: string;
   options: string[];
+  optionsHindi?: string[];
+  visuallyImpairedPrompt?: string;
+  visuallyImpairedPromptHindi?: string;
   correctIndex: number | null;
   answer: string;
   markingScheme: string[];

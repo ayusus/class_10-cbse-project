@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import { catalog, getChapter, getSubject } from "./catalog.js";
 import {
   getAllowedQuestionTypes,
@@ -20,9 +20,13 @@ export type AiQuizRequest = {
   mathLevel: "Standard" | "Basic";
   mode: "quiz" | "paper";
   exactBoardStructure?: boolean | undefined;
+  paperStyle?: "sqp" | "board_exam" | undefined;
+  bilingualHindi?: boolean | undefined;
+  includeVisuallyImpaired?: boolean | undefined;
   difficulty: "NCERT Direct" | "Board Standard" | "High Competency";
   includeInTextFacts: boolean;
   counts: Partial<Record<QuestionTypeKey, number>>;
+  slotIndices?: number[] | undefined;
 };
 
 export type AiGeneratedQuestion = {
@@ -34,8 +38,13 @@ export type AiGeneratedQuestion = {
   marks: 1 | 2 | 3 | 4 | 5 | 6;
   sectionLabel: string;
   prompt: string;
+  promptHindi?: string | undefined;
   passage?: string | undefined;
+  passageHindi?: string | undefined;
   options: string[];
+  optionsHindi?: string[] | undefined;
+  visuallyImpairedPrompt?: string | undefined;
+  visuallyImpairedPromptHindi?: string | undefined;
   correctIndex: number | null;
   answer: string;
   markingScheme: string[];
@@ -120,6 +129,33 @@ async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Prom
   throw lastError;
 }
 
+function safeParseAiJson(raw: string): {
+  title?: string;
+  generalInstructions?: string[];
+  questions?: Array<Record<string, unknown>>;
+} {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Strip markdown code fences if the model ever wraps JSON output
+    const fenced = trimmed
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    try {
+      return JSON.parse(fenced);
+    } catch {
+      const start = fenced.indexOf("{");
+      const end = fenced.lastIndexOf("}");
+      if (start !== -1 && end > start) {
+        return JSON.parse(fenced.slice(start, end + 1));
+      }
+      throw new Error("Unable to parse JSON object from AI output.");
+    }
+  }
+}
+
 function marksForType(type: QuestionTypeKey): 1 | 2 | 3 | 4 | 5 | 6 {
   switch (type) {
     case "MCQ":
@@ -175,11 +211,32 @@ export async function generateAiCbseQuiz(input: AiQuizRequest): Promise<AiGenera
   let requestedTotal = 0;
 
   if (boardBlueprint) {
-    for (const slot of boardBlueprint.sections) {
+    // Precompute exact starting question number for every slot in the full board blueprint
+    const slotMeta = boardBlueprint.sections.map((slot, idx) => {
+      const startQ = boardBlueprint.sections
+        .slice(0, idx)
+        .reduce((sum, prev) => sum + prev.count, 0) + 1;
+      return { slot, idx, startQ, endQ: startQ + slot.count - 1 };
+    });
+
+    const selectedSlots =
+      Array.isArray(input.slotIndices) && input.slotIndices.length > 0
+        ? slotMeta.filter((m) => input.slotIndices!.includes(m.idx))
+        : slotMeta;
+
+    if (selectedSlots.length === 0) {
+      const err = new Error("No valid board paper sections were selected for generation.");
+      (err as Error & { statusCode?: number; code?: string }).statusCode = 400;
+      (err as Error & { statusCode?: number; code?: string }).code = "INVALID_SLOT_INDICES";
+      throw err;
+    }
+
+    for (const { slot, startQ, endQ } of selectedSlots) {
       requestedTotal += slot.count;
       const langNote = slot.languageSection ? ` [${slot.languageSection}]` : "";
+      const qRange = startQ === endQ ? `Q${startQ}` : `Q${startQ}–Q${endQ}`;
       blueprintLines.push(
-        `- ${slot.sectionTitle}: ${slot.count} × ${slot.questionType}${langNote} (${slot.marksPerQuestion} mark${slot.marksPerQuestion > 1 ? "s" : ""} each) — ${slot.sectionInstruction}`,
+        `- ${slot.sectionTitle} (${qRange}): ${slot.count} × ${slot.questionType}${langNote} (${slot.marksPerQuestion} mark${slot.marksPerQuestion > 1 ? "s" : ""} each) — ${slot.sectionInstruction}`,
       );
     }
   } else {
@@ -264,12 +321,37 @@ export async function generateAiCbseQuiz(input: AiQuizRequest): Promise<AiGenera
       ? `- Language Sections Selected: ${selectedLanguageSections.join(", ")}`
       : "";
 
+  const isPartialBatch = Boolean(boardBlueprint && Array.isArray(input.slotIndices) && input.slotIndices.length > 0);
   const exactStructureDirective = boardBlueprint
     ? `\nEXACT OFFICIAL CBSE 80-MARK BOARD PAPER STRUCTURE REQUIRED:
-- You MUST follow the EXACT section titles, section order, marks per question, and counts above totaling 80 Marks.
-- Set each question's \`sectionLabel\` to its exact section title (e.g., "Section A — Multiple Choice Questions", "Section B — Very Short Answer", etc.).
+- ${isPartialBatch ? "Generate ONLY the requested section(s) listed in the blueprint below." : "You MUST follow the EXACT section titles, section order, marks per question, and counts above totaling 80 Marks."}
+- Set each question's \`sectionLabel\` to its exact section title listed above (without changing wording).
 - Include official general instructions: ${boardBlueprint.generalInstructions.join(" | ")}`
     : "";
+
+  const isBoardExamStyle = input.paperStyle === "board_exam";
+  const wantBilingualHindi =
+    Boolean(input.bilingualHindi) &&
+    input.subjectId !== "english" &&
+    input.subjectId !== "hindi-a" &&
+    input.subjectId !== "hindi-b" &&
+    input.subjectId !== "french" &&
+    input.subjectId !== "sanskrit";
+  const wantVisuallyImpaired = Boolean(input.includeVisuallyImpaired);
+
+  const extraFormatRules = [
+    wantBilingualHindi
+      ? `9. BILINGUAL HINDI + ENGLISH BOARD FORMAT: For EVERY question, also provide an accurate CBSE Hindi (Devanagari) translation in \`promptHindi\`, \`passageHindi\` (when \`passage\` is present), and \`optionsHindi\` (matching the exact 4 options order for MCQ / Assertion-Reasoning; [] otherwise). Keep mathematical symbols and SI units intact.`
+      : "",
+    wantVisuallyImpaired
+      ? `10. VISUALLY IMPAIRED CANDIDATES ALTERNATIVE: For any question involving a diagram, graph, figure, map, image, circuit, ray diagram, or visual interpretation (or at least 1–2 representative Case-Study/Picture-Based/Long questions per batch), provide a self-contained text-only NCERT-aligned alternative question in \`visuallyImpairedPrompt\`${wantBilingualHindi ? " and its Hindi translation in `visuallyImpairedPromptHindi`" : ""}. Leave empty string "" if the question needs no visual alternative.`
+      : "",
+    isBoardExamStyle
+      ? `11. OFFICIAL CBSE BOARD EXAMINATION STYLE: Phrase questions strictly like real CBSE Class X Board Exam question papers (clear command words, internal "OR" choice hint where standard in Sections B/C/D, marks distribution in markingScheme).`
+      : `11. OFFICIAL CBSE SQP STYLE: Phrase questions strictly like the latest CBSE Class X Sample Question Paper (SQP) with official step-wise Marking Scheme value points.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const prompt = `Generate a ${input.mode === "paper" || input.exactBoardStructure ? "structured CBSE Class 10 Board Question Paper" : "targeted CBSE Class 10 Practice Quiz"} for:
 - Subject: ${subjectLabel}
@@ -291,6 +373,7 @@ ${arRule}
 6. For subjective types (1-Marker, 2-Marker, 3-Marker, 4-Marker, 5-Marker, 6-Marker, Competency): set \`options\` to [] and \`correctIndex\` to -1.
 7. Every question MUST include a step-by-step CBSE Board Examiner \`markingScheme\` array with exact mark splits like "[0.5M]" or "[1M]" summing to the question's marks.
 8. For Math/Science formulas, use clean inline LaTeX wrapped in single $...$ (e.g. $x^2 - 5x + 6 = 0$, $\\text{H}_2\\text{SO}_4$).
+${extraFormatRules}
 
 RATIONALISED SYLLABUS FOR THIS SUBJECT:
 ${syllabusChapters}
@@ -301,11 +384,50 @@ ${deletedTopics || "None."}
 SAMPLE AUTHENTIC CBSE PYQ STYLE REFERENCE:
 ${sampleContext || "Standard CBSE board phrasing."}`;
 
+  const questionSchemaProps: Record<string, unknown> = {
+    chapterTitle: { type: Type.STRING },
+    questionType: {
+      type: Type.STRING,
+      enum: [...allowedTypes],
+    },
+    marks: { type: Type.INTEGER },
+    sectionLabel: { type: Type.STRING },
+    passage: { type: Type.STRING },
+    prompt: { type: Type.STRING },
+    options: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    correctIndex: { type: Type.INTEGER },
+    answer: { type: Type.STRING },
+    markingScheme: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    cbseGuidelineNote: { type: Type.STRING },
+  };
+
+  if (wantBilingualHindi) {
+    questionSchemaProps.promptHindi = { type: Type.STRING };
+    questionSchemaProps.passageHindi = { type: Type.STRING };
+    questionSchemaProps.optionsHindi = {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    };
+  }
+  if (wantVisuallyImpaired) {
+    questionSchemaProps.visuallyImpairedPrompt = { type: Type.STRING };
+    if (wantBilingualHindi) {
+      questionSchemaProps.visuallyImpairedPromptHindi = { type: Type.STRING };
+    }
+  }
+
   const response = await generateWithRetry(() =>
     ai.models.generateContent({
       model: "gemini-4-hydrogen",
       contents: prompt,
       config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       systemInstruction:
         "You are a Senior CBSE Class 10 Board Paper Setter and Chief Examiner. Return strictly valid JSON matching the schema with authentic CBSE phrasing, step-marking schemes, and zero out-of-syllabus content.",
       responseMimeType: "application/json",
@@ -321,28 +443,7 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
             type: Type.ARRAY,
             items: {
               type: Type.OBJECT,
-              properties: {
-                chapterTitle: { type: Type.STRING },
-                questionType: {
-                  type: Type.STRING,
-                  enum: [...allowedTypes],
-                },
-                marks: { type: Type.INTEGER },
-                sectionLabel: { type: Type.STRING },
-                passage: { type: Type.STRING },
-                prompt: { type: Type.STRING },
-                options: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                correctIndex: { type: Type.INTEGER },
-                answer: { type: Type.STRING },
-                markingScheme: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                cbseGuidelineNote: { type: Type.STRING },
-              },
+              properties: questionSchemaProps as Record<string, { type: Type; enum?: string[]; items?: unknown }>,
               required: [
                 "chapterTitle",
                 "questionType",
@@ -378,7 +479,7 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
     questions?: Array<Record<string, unknown>>;
   };
   try {
-    parsed = JSON.parse(rawText);
+    parsed = safeParseAiJson(rawText);
   } catch {
     const err = new Error("Failed to parse the generated CBSE quiz. Please try generating again.");
     (err as Error & { statusCode?: number; code?: string }).statusCode = 500;
@@ -401,7 +502,14 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
     const rawMarks = Number(q.marks);
     const validMarks = ([1, 2, 3, 4, 5, 6].includes(rawMarks) ? rawMarks : marksForType(qType)) as 1 | 2 | 3 | 4 | 5 | 6;
     const opts = Array.isArray(q.options) ? q.options.map((o) => String(o)) : [];
+    const optsHindi = Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o)) : [];
     const cIdx = typeof q.correctIndex === "number" && q.correctIndex >= 0 && q.correctIndex < opts.length ? q.correctIndex : null;
+    const viPrompt = typeof q.visuallyImpairedPrompt === "string" && q.visuallyImpairedPrompt.trim().length > 0
+      ? q.visuallyImpairedPrompt.trim()
+      : undefined;
+    const viPromptHindi = typeof q.visuallyImpairedPromptHindi === "string" && q.visuallyImpairedPromptHindi.trim().length > 0
+      ? q.visuallyImpairedPromptHindi.trim()
+      : undefined;
 
     return {
       id: `ai-${Date.now()}-${idx + 1}`,
@@ -412,8 +520,13 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
       marks: validMarks,
       sectionLabel: String(q.sectionLabel || `Section · ${qType}`),
       passage: typeof q.passage === "string" && q.passage.trim().length > 0 ? q.passage.trim() : undefined,
+      passageHindi: typeof q.passageHindi === "string" && q.passageHindi.trim().length > 0 ? q.passageHindi.trim() : undefined,
       prompt: String(q.prompt || ""),
+      promptHindi: typeof q.promptHindi === "string" && q.promptHindi.trim().length > 0 ? q.promptHindi.trim() : undefined,
       options: opts,
+      optionsHindi: optsHindi.length > 0 ? optsHindi : undefined,
+      visuallyImpairedPrompt: viPrompt,
+      visuallyImpairedPromptHindi: viPromptHindi,
       correctIndex: cIdx,
       answer: String(q.answer || ""),
       markingScheme: Array.isArray(q.markingScheme) ? q.markingScheme.map((s) => String(s)) : [],

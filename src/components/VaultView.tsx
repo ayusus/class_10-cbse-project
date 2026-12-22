@@ -351,6 +351,21 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                         {paper.notes}
                       </p>
+                      {paper.qpSets && paper.qpSets.length > 0 && (
+                        <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                            Q.P. Sets:
+                          </span>
+                          {paper.qpSets.map((setCode) => (
+                            <span
+                              key={setCode}
+                              className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                            >
+                              {setCode}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-3 pt-3 border-t border-[var(--border-hairline)]">
@@ -392,7 +407,11 @@ export const VaultView: React.FC<VaultViewProps> = ({
                           className="min-h-[40px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13px] font-semibold flex items-center gap-1.5"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Open Official CBSE Paper</span>
+                          <span>
+                            {paper.fileKind === "zip"
+                              ? "Download Board Sets (.ZIP)"
+                              : "Open Official Paper (PDF)"}
+                          </span>
                         </a>
                         {paper.markingSchemeUrl && (
                           <a
@@ -402,7 +421,11 @@ export const VaultView: React.FC<VaultViewProps> = ({
                             className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[13px] font-semibold flex items-center gap-1.5"
                           >
                             <FileText className="w-3.5 h-3.5 text-emerald-500" />
-                            <span>Official MS</span>
+                            <span>
+                              {paper.markingSchemeUrl.toLowerCase().endsWith(".zip")
+                                ? "Official MS (.ZIP)"
+                                : "Official MS (PDF)"}
+                            </span>
                           </a>
                         )}
                         <button
@@ -479,6 +502,21 @@ export const VaultView: React.FC<VaultViewProps> = ({
                     <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                       {ms.notes}
                     </p>
+                    {ms.qpSets && ms.qpSets.length > 0 && (
+                      <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                          Sets:
+                        </span>
+                        {ms.qpSets.map((setCode) => (
+                          <span
+                            key={setCode}
+                            className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                          >
+                            {setCode}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-2">
@@ -489,7 +527,11 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[14px] font-semibold flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-4 h-4" />
-                      <span>Open Official CBSE Marking Scheme</span>
+                      <span>
+                        {ms.fileKind === "zip"
+                          ? "Download Official MS (.ZIP)"
+                          : "Open Official MS (PDF)"}
+                      </span>
                     </a>
                   </div>
                 </article>

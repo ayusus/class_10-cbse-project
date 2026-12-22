@@ -57,6 +57,8 @@ interface UnifiedMsEntry {
   sourceLabel: string;
   notes: string;
   url: string;
+  qpSets?: string[];
+  fileKind?: "pdf" | "zip";
 }
 
 const PAGE_SIZE = 25;
@@ -85,6 +87,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
   const [pyqLoading, setPyqLoading] = useState<boolean>(true);
   const [pyqError, setPyqError] = useState<string | null>(null);
+  const [pyqReloadKey, setPyqReloadKey] = useState<number>(0);
   const [pyqTotalInScope, setPyqTotalInScope] = useState<number>(0);
   const [pyqTotalMatched, setPyqTotalMatched] = useState<number>(0);
   const [pyqSubjectCounts, setPyqSubjectCounts] = useState<Record<string, number>>({});
@@ -181,6 +184,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     isSstPyq,
     sstIncludeInTextFacts,
     pyqOffset,
+    pyqReloadKey,
   ]);
 
   // Split papers cleanly into SQPs, Board Papers, and Unified Marking Schemes (MS)
@@ -216,6 +220,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             sourceLabel: "Official CBSE Marking Scheme",
             notes: p.notes,
             url: p.officialUrl,
+            qpSets: p.qpSets,
+            fileKind: p.fileKind,
           });
         }
       }
@@ -227,6 +233,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         const key = `${p.subjectId}::${p.year}::${p.markingSchemeUrl}`;
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
+          const msKind: "pdf" | "zip" = p.markingSchemeUrl.toLowerCase().endsWith(".zip") ? "zip" : "pdf";
           entries.push({
             id: `${p.id}-ms`,
             subjectId: p.subjectId,
@@ -236,6 +243,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             sourceLabel: p.category === "Board Paper" ? "Board Paper MS" : "SQP Marking Scheme",
             notes: p.notes,
             url: p.markingSchemeUrl,
+            qpSets: p.qpSets,
+            fileKind: msKind,
           });
         }
       }
@@ -681,7 +690,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               <p className="text-[15px] text-red-600 dark:text-red-400">{pyqError}</p>
               <button
                 type="button"
-                onClick={() => setPyqOffset((o) => o)}
+                onClick={() => setPyqReloadKey((k) => k + 1)}
                 className="min-h-[40px] px-4 rounded-xl bg-indigo-600 text-white text-[14px] font-semibold"
               >
                 Retry
@@ -958,6 +967,21 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                         <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                           {paper.notes}
                         </p>
+                        {paper.qpSets && paper.qpSets.length > 0 && (
+                          <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                              Q.P. Sets:
+                            </span>
+                            {paper.qpSets.map((setCode) => (
+                              <span
+                                key={setCode}
+                                className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                              >
+                                {setCode}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="space-y-3 pt-3 border-t border-[var(--border-hairline)]">
@@ -997,7 +1021,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                             className="min-h-[40px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13px] font-semibold flex items-center gap-1.5"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Open Official Paper</span>
+                            <span>
+                              {paper.fileKind === "zip"
+                                ? "Download Board Sets (.ZIP)"
+                                : "Open Official Paper (PDF)"}
+                            </span>
                           </a>
 
                           {paper.markingSchemeUrl && (
@@ -1008,8 +1036,28 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                               className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-emerald-600 dark:text-emerald-400 text-[13px] font-semibold flex items-center gap-1.5"
                             >
                               <FileText className="w-3.5 h-3.5" />
-                              <span>Official MS</span>
+                              <span>
+                                {paper.markingSchemeUrl.toLowerCase().endsWith(".zip")
+                                  ? "Official MS (.ZIP)"
+                                  : "Official MS (PDF)"}
+                              </span>
                             </a>
+                          )}
+
+                          {paper.category === "Board Paper" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onLaunchPractice({
+                                  mode: "board_pyq",
+                                  subjectId: paper.subjectId,
+                                })
+                              }
+                              className="min-h-[40px] px-3 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-indigo-600 dark:text-indigo-400 text-[13px] font-semibold flex items-center gap-1"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Build PYQ Paper (.DOCX)</span>
+                            </button>
                           )}
 
                           <button
@@ -1120,6 +1168,21 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                       {ms.notes}
                     </p>
+                    {ms.qpSets && ms.qpSets.length > 0 && (
+                      <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                          Sets:
+                        </span>
+                        {ms.qpSets.map((setCode) => (
+                          <span
+                            key={setCode}
+                            className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                          >
+                            {setCode}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-2">
@@ -1130,7 +1193,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                       className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[13px] font-semibold flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Open Official CBSE MS</span>
+                      <span>
+                        {ms.fileKind === "zip"
+                          ? "Download Official MS (.ZIP)"
+                          : "Open Official MS (PDF)"}
+                      </span>
                     </a>
                     <button
                       type="button"

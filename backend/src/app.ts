@@ -29,6 +29,7 @@ import {
   errorCauseSchema,
 } from "./schemas.js";
 import { generateAiCbseQuiz } from "./aiQuizGenerator.js";
+import { getBoardPaperBlueprint } from "./cbseBlueprints.js";
 import { CBSE_PAPERS_CATALOG, getPapersForProfile } from "./papersCatalog.js";
 import { runCbseTutorChat } from "./tutor.js";
 import {
@@ -113,9 +114,13 @@ const aiQuizGenerateSchema = z.object({
   languageSections: z.array(languageSectionSchema).max(4).optional(),
   mode: z.enum(["quiz", "paper"]).default("quiz"),
   exactBoardStructure: z.boolean().default(false),
+  paperStyle: z.enum(["sqp", "board_exam"]).default("sqp"),
+  bilingualHindi: z.boolean().default(false),
+  includeVisuallyImpaired: z.boolean().default(false),
   difficulty: z.enum(["NCERT Direct", "Board Standard", "High Competency"]).default("Board Standard"),
   includeInTextFacts: z.boolean().default(true),
   counts: customQuizCountsSchema.default({}),
+  slotIndices: z.array(z.number().int().min(0).max(20)).max(12).optional(),
   profileContext: profileContextSchema,
 }).strict();
 
@@ -427,7 +432,7 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       return callback(new Error("Origin is not allowed by CORS."), false);
     },
   });
-  await app.register(rateLimit, { max: 180, timeWindow: "1 minute" });
+  await app.register(rateLimit, { max: 360, timeWindow: "1 minute" });
   await app.register(jwt, { secret: config.JWT_SECRET });
 
   const hydratedUsers = new Set<string>();
@@ -528,10 +533,22 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       return reply.code(error.statusCode).send(body);
     }
     const typedError = error as Error & { statusCode?: number; code?: string };
+    if (typedError.statusCode === 429) {
+      return reply.code(429).send({
+        error: typedError.message || "Too many requests. Please wait a few seconds and try again.",
+        code: typedError.code?.startsWith("AI_") ? typedError.code : "RATE_LIMITED",
+      } satisfies ErrorBody);
+    }
     if (typedError.statusCode && typedError.statusCode >= 400 && typedError.statusCode < 600 && typedError.code?.startsWith("AI_")) {
       return reply.code(typedError.statusCode).send({
         error: typedError.message,
         code: typedError.code,
+      } satisfies ErrorBody);
+    }
+    if (typedError.statusCode && typedError.statusCode >= 400 && typedError.statusCode < 500) {
+      return reply.code(typedError.statusCode).send({
+        error: typedError.message || "Invalid request.",
+        code: typedError.code || "BAD_REQUEST",
       } satisfies ErrorBody);
     }
     if (error instanceof ZodError) {
@@ -1677,9 +1694,18 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
     return reply.send(paper);
   });
 
+  // Official CBSE 80-Mark Blueprint Metadata (for section-batched AI paper generation)
+  app.get("/api/v1/blueprints/:subjectId", async (request, reply) => {
+    const { subjectId } = z.object({ subjectId: z.string().min(1) }).parse(request.params);
+    if (!getSubject(subjectId)) {
+      throw new ApiError(400, "SUBJECT_NOT_SELECTED", "Unsupported CBSE Class 10 subject.");
+    }
+    return reply.send(getBoardPaperBlueprint(subjectId));
+  });
+
   // AI CBSE Class 10 Quiz & Full Paper Generator (server-side @google/genai gemini-4-hydrogen)
   app.post("/api/v1/quiz/ai-generate", {
-    config: { rateLimit: { max: 16, timeWindow: "1 minute" } },
+    config: { rateLimit: { max: 32, timeWindow: "1 minute" } },
   }, async (request, reply) => {
     const body = aiQuizGenerateSchema.parse(request.body);
     const { profile } = await resolveOptionalProfile(request, body.profileContext);
@@ -1703,9 +1729,13 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
           : "Standard",
       mode: body.exactBoardStructure ? "paper" : body.mode,
       exactBoardStructure: body.exactBoardStructure,
+      paperStyle: body.paperStyle,
+      bilingualHindi: body.bilingualHindi,
+      includeVisuallyImpaired: body.includeVisuallyImpaired,
       difficulty: body.difficulty,
       includeInTextFacts: body.subjectId === "sst" ? body.includeInTextFacts : true,
       counts: body.counts,
+      slotIndices: body.slotIndices,
     });
 
     return reply.send(generated);

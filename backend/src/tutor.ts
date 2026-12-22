@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import type { Pool } from "pg";
 import { catalog, getChapter, getSelectedSubjectIds, getSubject } from "./catalog.js";
 import { findRelevantArchivePyqs } from "./uploadedPyqLoader.js";
@@ -412,6 +412,7 @@ Response length: Match the prompt — 2–3 lines for greetings/quick facts, cri
       model: "gemini-4-hydrogen",
       contents,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction,
       },
     }),

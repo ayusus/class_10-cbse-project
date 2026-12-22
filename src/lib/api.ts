@@ -366,6 +366,25 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  getBlueprint: (subjectId: string) =>
+    request<{
+      subjectId: string;
+      maxMarks: number;
+      durationMinutes: number;
+      hasAssertionReasoning: boolean;
+      allowedQuestionTypes: QuestionTypeKey[];
+      generalInstructions: string[];
+      sections: Array<{
+        sectionCode: string;
+        sectionTitle: string;
+        sectionInstruction: string;
+        questionType: QuestionTypeKey;
+        languageSection?: LanguageSectionKey;
+        marksPerQuestion: 1 | 2 | 3 | 4 | 5 | 6;
+        count: number;
+      }>;
+    }>(`/api/v1/blueprints/${encodeURIComponent(subjectId)}`),
+
   generateAiQuiz: (input: {
     subjectId: string;
     chapterId?: string;
@@ -374,9 +393,13 @@ export const api = {
     languageSections?: LanguageSectionKey[];
     mode: "quiz" | "paper";
     exactBoardStructure?: boolean;
+    paperStyle?: "sqp" | "board_exam";
+    bilingualHindi?: boolean;
+    includeVisuallyImpaired?: boolean;
     difficulty: "NCERT Direct" | "Board Standard" | "High Competency";
     includeInTextFacts?: boolean;
     counts: QuizBlueprintCounts;
+    slotIndices?: number[];
     profileContext?: {
       displayName?: string;
       mathLevel?: MathLevel;
