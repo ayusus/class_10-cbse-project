@@ -27,6 +27,7 @@ interface LeaderboardViewProps {
   onSyncNow: () => Promise<boolean>;
   onRestoreFromCloud: () => Promise<void>;
   onNotify: (msg: string) => void;
+  localAvatarUrl?: string;
 }
 
 const SORT_TABS: Array<{ id: SortMetric; label: string }> = [
@@ -68,6 +69,8 @@ const AvatarCircle: React.FC<{ name: string; photoURL: string; highlight?: boole
       <img
         src={photoURL}
         alt={name}
+        loading="lazy"
+        decoding="async"
         onError={() => setImgFailed(true)}
         className={`w-10 h-10 rounded-full object-cover shrink-0 border ${
           highlight ? "border-indigo-400" : "border-[var(--border-hairline)]"
@@ -89,7 +92,7 @@ const AvatarCircle: React.FC<{ name: string; photoURL: string; highlight?: boole
   );
 };
 
-export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
+export const LeaderboardView: React.FC<LeaderboardViewProps> = React.memo(({
   profile,
   overview,
   chapters,
@@ -97,6 +100,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onSyncNow,
   onRestoreFromCloud,
   onNotify,
+  localAvatarUrl,
 }) => {
   const {
     authReady,
@@ -334,7 +338,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <div className="flex items-center gap-4 min-w-0">
             <AvatarCircle
               name={profile.displayName || user.displayName || "Student"}
-              photoURL={user.photoURL || ""}
+              photoURL={localAvatarUrl || user.photoURL || ""}
               highlight
             />
             <div className="min-w-0">
@@ -537,7 +541,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3 min-w-[200px]">
-                          <AvatarCircle name={row.displayName} photoURL={row.photoURL} highlight={isMe} />
+                          <AvatarCircle
+                            name={row.displayName}
+                            photoURL={isMe && localAvatarUrl ? localAvatarUrl : row.photoURL}
+                            highlight={isMe}
+                          />
                           <div className="min-w-0">
                             <div className="text-[15px] font-bold text-[var(--text-primary)] truncate">
                               {row.displayName}
@@ -582,4 +590,4 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       </section>
     </div>
   );
-};
+});

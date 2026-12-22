@@ -1,8 +1,10 @@
 import {
   ArrowRight,
+  BarChart3,
   BookOpen,
   Check,
   FileText,
+  LayoutDashboard,
   MessageSquareText,
   Minus,
   Plus,
@@ -12,7 +14,16 @@ import {
   Trash2,
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
+import { MarksAnalyticsPanel } from "@/components/MarksAnalyticsPanel";
 import { computeDaysToBoards } from "@/lib/boardDate";
+import {
+  clampPct2,
+  computeMarksAnalytics,
+  formatPct,
+  loadSchoolExamMarks,
+  round2,
+  type SchoolExamMarksConfig,
+} from "@/lib/marksAnalytics";
 import {
   dbToUiConfidence,
   formatSubjectLabel,
@@ -46,9 +57,10 @@ interface TodayViewProps {
   onUpdateTaskType: (taskId: string, type: string, completed?: boolean) => Promise<void>;
   onToggleTask: (taskId: string, completed: boolean) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
-  onSaveSubjectTargets: (subjectTargets: Record<string, number>) => Promise<void>;
+  onSaveSubjectTargets: (subjectTargets: Record<string, number>, targetPercentage?: number) => Promise<void>;
   onLaunchPractice: (config: PracticeLaunchConfig) => void;
   onAskTutor: (ctx: TutorTriggerContext) => void;
+  onNotify?: (msg: string) => void;
 }
 
 function todayIso(): string {
@@ -63,8 +75,7 @@ function isPaperTask(task: StudyTask): boolean {
 }
 
 function clampPct(val: number): number {
-  if (!Number.isFinite(val)) return 90;
-  return Math.max(1, Math.min(100, Math.round(val)));
+  return clampPct2(val, 90);
 }
 
 export const TodayView: React.FC<TodayViewProps> = ({
@@ -83,7 +94,13 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onSaveSubjectTargets,
   onLaunchPractice,
   onAskTutor,
+  onNotify,
 }) => {
+  const [subView, setSubView] = useState<"dashboard" | "analytics">("dashboard");
+  const [marksConfig, setMarksConfig] = useState<SchoolExamMarksConfig>(() =>
+    loadSchoolExamMarks(),
+  );
+
   // Streamlined Target Builder State (Solve-only for Papers, no Marking Schemes)
   const [targetKind, setTargetKind] = useState<"quick" | "chapter" | "paper">("quick");
   const [title, setTitle] = useState("");
@@ -94,7 +111,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [selectedPaperId, setSelectedPaperId] = useState<string>("");
   const [adding, setAdding] = useState(false);
 
-  // Per-subject Board Exam Target % state + live Aggregate calculator
+  // Per-subject Board Exam Target % state + live Aggregate calculator (supports 2 decimal places)
   const [subjectTargetsDraft, setSubjectTargetsDraft] = useState<Record<string, number>>(() => {
     const initial: Record<string, number> = {};
     for (const sid of activeSubjects) {
@@ -102,6 +119,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
     }
     return initial;
   });
+  const [exactAggregateDraft, setExactAggregateDraft] = useState<string>(() =>
+    String(round2(profile.targetPercentage ?? 95)),
+  );
   const [savingTargets, setSavingTargets] = useState(false);
 
   useEffect(() => {
@@ -110,44 +130,83 @@ export const TodayView: React.FC<TodayViewProps> = ({
       next[sid] = clampPct(profile.subjectTargets?.[sid] ?? profile.targetPercentage ?? 95);
     }
     setSubjectTargetsDraft(next);
+    setExactAggregateDraft(String(round2(profile.targetPercentage ?? 95)));
   }, [activeSubjects, profile.subjectTargets, profile.targetPercentage]);
 
   const targetsDirty = useMemo(() => {
-    return activeSubjects.some((sid) => {
+    const subjChanged = activeSubjects.some((sid) => {
       const savedVal = clampPct(profile.subjectTargets?.[sid] ?? profile.targetPercentage ?? 95);
       return (subjectTargetsDraft[sid] ?? savedVal) !== savedVal;
     });
-  }, [activeSubjects, profile.subjectTargets, profile.targetPercentage, subjectTargetsDraft]);
+    const parsedExact = Number(exactAggregateDraft);
+    const aggChanged =
+      exactAggregateDraft.trim() !== "" &&
+      Number.isFinite(parsedExact) &&
+      round2(parsedExact) !== round2(profile.targetPercentage ?? 95);
+    return subjChanged || aggChanged;
+  }, [activeSubjects, profile.subjectTargets, profile.targetPercentage, subjectTargetsDraft, exactAggregateDraft]);
 
   const aggregateStats = useMemo(() => {
     const count = activeSubjects.length || 5;
-    const totalMarks = activeSubjects.reduce(
-      (sum, sid) => sum + clampPct(subjectTargetsDraft[sid] ?? profile.targetPercentage ?? 95),
-      0,
+    const totalMarks = round2(
+      activeSubjects.reduce(
+        (sum, sid) => sum + clampPct(subjectTargetsDraft[sid] ?? profile.targetPercentage ?? 95),
+        0,
+      ),
     );
     const maxMarks = count * 100;
-    const aggregatePct = Number((totalMarks / count).toFixed(1));
-    return { totalMarks, maxMarks, aggregatePct };
-  }, [activeSubjects, subjectTargetsDraft, profile.targetPercentage]);
+    const computedAvg = round2(totalMarks / count);
+    const parsedExact = Number(exactAggregateDraft);
+    const aggregatePct =
+      exactAggregateDraft.trim() !== "" && Number.isFinite(parsedExact)
+        ? clampPct2(parsedExact, computedAvg)
+        : computedAvg;
+    return { totalMarks, maxMarks, aggregatePct, computedAvg };
+  }, [activeSubjects, subjectTargetsDraft, profile.targetPercentage, exactAggregateDraft]);
+
+  const liveMarksAnalytics = useMemo(
+    () =>
+      computeMarksAnalytics(
+        activeSubjects,
+        marksConfig,
+        subjectTargetsDraft,
+        aggregateStats.aggregatePct,
+      ),
+    [activeSubjects, marksConfig, subjectTargetsDraft, aggregateStats.aggregatePct],
+  );
 
   const updateSubjectTarget = (sid: string, value: number) => {
-    setSubjectTargetsDraft((prev) => ({
-      ...prev,
-      [sid]: clampPct(value),
-    }));
+    if (!Number.isFinite(value)) return;
+    const clamped = clampPct(value);
+    setSubjectTargetsDraft((prev) => {
+      const next = { ...prev, [sid]: clamped };
+      const sum = activeSubjects.reduce((acc, id) => acc + clampPct(next[id] ?? 95), 0);
+      setExactAggregateDraft(String(round2(sum / (activeSubjects.length || 5))));
+      return next;
+    });
   };
 
-  const handleSaveTargets = async () => {
+  const handleSaveTargets = async (overrideAggregate?: number) => {
     setSavingTargets(true);
     try {
       const payload: Record<string, number> = {};
       for (const sid of activeSubjects) {
         payload[sid] = clampPct(subjectTargetsDraft[sid] ?? 95);
       }
-      await onSaveSubjectTargets(payload);
+      const nextAgg =
+        overrideAggregate !== undefined
+          ? clampPct2(overrideAggregate, aggregateStats.aggregatePct)
+          : aggregateStats.aggregatePct;
+      await onSaveSubjectTargets(payload, nextAgg);
     } finally {
       setSavingTargets(false);
     }
+  };
+
+  const handleSaveExactAggregateOnly = async (nextPct: number) => {
+    const safe = clampPct2(nextPct, 95);
+    setExactAggregateDraft(String(safe));
+    await handleSaveTargets(safe);
   };
 
   const effectiveSubjectId = activeSubjects.includes(subjectId)
@@ -347,22 +406,74 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            onAskTutor({
-              mode: "weakness_plan",
-              label: "Personalized Study Plan",
-              initialPrompt:
-                "Analyze my current CBSE Class 10 progress, subject percentage targets, weak chapters, and PYQ accuracy. Give me a crisp 3-step action plan for today strictly within the CBSE syllabus.",
-            })
-          }
-          className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[15px] font-semibold shadow-md shadow-indigo-950/30 flex items-center gap-2 self-start sm:self-auto whitespace-nowrap transition-colors"
-        >
-          <MessageSquareText className="w-4 h-4 shrink-0" />
-          <span>Get Today&apos;s AI Study Plan</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <div
+            role="tablist"
+            aria-label="Today view mode"
+            className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subView === "dashboard"}
+              onClick={() => setSubView("dashboard")}
+              className={`min-h-[38px] px-3 rounded-lg text-[13.5px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                subView === "dashboard"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <LayoutDashboard className="w-4 h-4 shrink-0" />
+              <span>Dashboard</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subView === "analytics"}
+              onClick={() => setSubView("analytics")}
+              className={`min-h-[38px] px-3 rounded-lg text-[13.5px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                subView === "analytics"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span>Marks &amp; Analytics</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onAskTutor({
+                mode: "weakness_plan",
+                label: "Personalized Study Plan",
+                initialPrompt:
+                  "Analyze my current CBSE Class 10 progress, subject percentage targets, weak chapters, and PYQ accuracy. Give me a crisp 3-step action plan for today strictly within the CBSE syllabus.",
+              })
+            }
+            className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14.5px] font-semibold shadow-md shadow-indigo-950/30 flex items-center gap-2 whitespace-nowrap transition-colors"
+          >
+            <MessageSquareText className="w-4 h-4 shrink-0" />
+            <span>AI Study Plan</span>
+          </button>
+        </div>
       </div>
+
+      {subView === "analytics" ? (
+        <MarksAnalyticsPanel
+          profile={profile}
+          activeSubjects={activeSubjects}
+          marksConfig={marksConfig}
+          subjectTargets={subjectTargetsDraft}
+          targetAggregatePct={aggregateStats.aggregatePct}
+          onUpdateMarksConfig={setMarksConfig}
+          onSaveTargetAggregate={handleSaveExactAggregateOnly}
+          onAskTutor={onAskTutor}
+          onNotify={onNotify}
+        />
+      ) : (
+      <>
 
       {/* Top 4 KPI Summary Cards */}
       <section
@@ -401,15 +512,26 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-5">
-          <div className="text-[14px] font-medium text-[var(--text-muted)]">Target Aggregate</div>
+        <button
+          type="button"
+          onClick={() => setSubView("analytics")}
+          className="text-left bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]/40 border border-[var(--border-hairline)] hover:border-indigo-500/50 rounded-2xl p-5 transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2 text-[14px] font-medium text-[var(--text-muted)]">
+            <span>Target Aggregate</span>
+            <span className="text-[11.5px] font-semibold text-indigo-500 dark:text-indigo-400">
+              Marks →
+            </span>
+          </div>
           <div className="font-mono-num text-[30px] font-bold text-[var(--text-primary)] mt-1">
-            {aggregateStats.aggregatePct}%
+            {formatPct(aggregateStats.aggregatePct)}
           </div>
           <div className="text-[13px] text-[var(--text-muted)] mt-0.5">
-            Projected {projectedScore}% · {overview?.minutesThisWeek ?? 0}m this week
+            {liveMarksAnalytics.term1AggregatePct !== null
+              ? `T1 ${formatPct(liveMarksAnalytics.term1AggregatePct)} · PT ${liveMarksAnalytics.ptAggregatePct !== null ? formatPct(liveMarksAnalytics.ptAggregatePct) : "—"}`
+              : `Projected ${formatPct(projectedScore)} · Add exam marks`}
           </div>
-        </div>
+        </button>
       </section>
 
       {/* Main 2-Column Content Area: Today's Targets (Left) + Board Subject Targets & Weak Chapters (Right) */}
@@ -766,11 +888,39 @@ export const TodayView: React.FC<TodayViewProps> = ({
               </div>
               <div className="text-right shrink-0">
                 <div className="font-mono-num text-[26px] font-bold text-emerald-600 dark:text-emerald-400 leading-none">
-                  {aggregateStats.aggregatePct}%
+                  {formatPct(aggregateStats.aggregatePct)}
                 </div>
                 <div className="font-mono-num text-[12px] text-[var(--text-muted)] mt-1">
-                  {aggregateStats.totalMarks} / {aggregateStats.maxMarks}
+                  {aggregateStats.totalMarks.toFixed(2).replace(/\.?0+$/, "")} / {aggregateStats.maxMarks}
                 </div>
+              </div>
+            </div>
+
+            {/* Direct Exact Target Aggregate Input (up to 2 decimal places) */}
+            <div className="p-3 rounded-xl bg-[var(--bg-inset)] border border-indigo-500/35 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  Exact Target Aggregate %
+                </div>
+                <div className="text-[11.5px] text-[var(--text-muted)]">
+                  Enter up to 2 decimals (e.g. 95.75%)
+                </div>
+              </div>
+              <div className="relative flex items-center shrink-0">
+                <input
+                  type="number"
+                  step="0.01"
+                  inputMode="decimal"
+                  aria-label="Exact Target Aggregate Percentage"
+                  min={1}
+                  max={100}
+                  value={exactAggregateDraft}
+                  onChange={(e) => setExactAggregateDraft(e.target.value)}
+                  className="w-24 h-9 px-2 pr-6 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center font-mono-num text-[15px] font-bold text-emerald-600 dark:text-emerald-400 focus:border-indigo-500"
+                />
+                <span className="pointer-events-none absolute right-2 text-[12px] font-mono-num text-[var(--text-muted)]">
+                  %
+                </span>
               </div>
             </div>
 
@@ -798,12 +948,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
                         <div className="relative flex items-center">
                           <input
                             type="number"
+                            step="0.01"
+                            inputMode="decimal"
                             aria-label={`Target percentage for ${formatSubjectLabel(sid, profile.mathLevel)}`}
                             min={1}
                             max={100}
                             value={val}
                             onChange={(e) => updateSubjectTarget(sid, Number(e.target.value))}
-                            className="w-16 h-9 px-2 pr-5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center font-mono-num text-[15px] font-bold text-[var(--text-primary)] focus:border-indigo-500"
+                            className="w-[78px] h-9 px-2 pr-5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center font-mono-num text-[14.5px] font-bold text-[var(--text-primary)] focus:border-indigo-500"
                           />
                           <span className="pointer-events-none absolute right-2 text-[12px] font-mono-num text-[var(--text-muted)]">
                             %
@@ -830,15 +982,19 @@ export const TodayView: React.FC<TodayViewProps> = ({
               })}
             </div>
 
-            <div className="pt-2 flex items-center justify-between gap-3">
-              <span className="text-[13px] text-[var(--text-muted)]">
-                Aggregate = average of all 5 CBSE subjects
-              </span>
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setSubView("analytics")}
+                className="text-[13px] font-semibold text-indigo-500 dark:text-indigo-400 hover:underline"
+              >
+                Enter Periodic &amp; Term 1 Marks →
+              </button>
               <button
                 type="button"
                 disabled={savingTargets || !targetsDirty}
                 onClick={() => void handleSaveTargets()}
-                className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white text-[14px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="min-h-[42px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white text-[14px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
               >
                 <Save className="w-4 h-4" />
                 <span>{savingTargets ? "Saving..." : targetsDirty ? "Save Targets" : "Saved"}</span>
@@ -930,6 +1086,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </section>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };

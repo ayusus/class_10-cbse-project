@@ -62,6 +62,7 @@ const SUBJECT_META: SubjectMeta[] = [
     mathsLevel: "Basic",
     sqpSlug: "MathsBasic",
     setsByYear: {
+      "2026": ["430/4/1", "430/4/2", "430/4/3", "430/5/1", "430/5/2", "430/5/3"],
       "2025": ["430/1/1", "430/1/2", "430/1/3", "430/2/1", "430/2/2", "430/2/3", "430/3/1", "430/4/1"],
       "2024": ["430/1/1", "430/1/2", "430/1/3", "430/2/1", "430/2/2", "430/2/3", "430/3/1", "430/4/1"],
       "2023": ["430/1/1", "430/1/2", "430/1/3", "430/2/1", "430/2/2", "430/2/3", "430/3/1", "430/4/1"],
@@ -173,7 +174,8 @@ const SUBJECT_META: SubjectMeta[] = [
 const BOARD_PAPER_URLS: Record<string, Partial<Record<SubjectKey, string>>> = {
   "2026": {
     "math-standard": "https://www.cbse.gov.in/cbsenew/question-paper/2026/X/Mathematics_Standard.zip",
-    // Note: No 2026 Maths Basic ZIP is published on cbse.gov.in
+    // CBSE bundled Maths Basic (430/4/x, 430/5/x) PDFs inside the 2026 Mathematics archive
+    "math-basic": "https://www.cbse.gov.in/cbsenew/question-paper/2026/X/Mathematics_Standard.zip",
     science: "https://www.cbse.gov.in/cbsenew/question-paper/2026/X/Science.zip",
     sst: "https://www.cbse.gov.in/cbsenew/question-paper/2026/X/Social_Science.zip",
     english: "https://www.cbse.gov.in/cbsenew/question-paper/2026/X/English_Language_Literature.zip",
@@ -547,7 +549,7 @@ function buildCatalog(): PaperCatalogItem[] {
         fileKind: kind,
         notes:
           kind === "zip"
-            ? `Direct official CBSE ${year} Board Exam archive (${sets.length} Q.P. Code sets included inside ZIP).`
+            ? `Direct official CBSE ${year} Board Exam PDF (${sets.length} Q.P. Code ${sets.length === 1 ? "set" : "sets"} available — click any set code to open its PDF).`
             : `Direct official CBSE ${year} Board Exam question paper PDF (${sets.join(", ")}).`,
       });
     }
@@ -574,7 +576,7 @@ function buildCatalog(): PaperCatalogItem[] {
         fileKind: kind,
         notes:
           kind === "zip"
-            ? `Direct official CBSE ${year} Marking Scheme ZIP covering all series value points & step marks.`
+            ? `Direct official CBSE ${year} Marking Scheme PDF with official value points & step marks.`
             : `Direct official CBSE ${year} Marking Scheme PDF with official value points & step marks.`,
       });
     }

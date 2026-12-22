@@ -13,7 +13,6 @@ import {
   Pause,
   Play,
   Plus,
-  Printer,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -21,14 +20,14 @@ import {
   XCircle,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CbsePrintSheet } from "@/components/CbsePrintSheet";
+import { GenerationLoader } from "@/components/GenerationLoader";
 import { MathText } from "@/components/MathText";
 import { api, ApiClientError } from "@/lib/api";
 import {
-  downloadCbseMarkingSchemeDocx,
-  downloadCbsePaperDocx,
-  type DocxPaperInput,
-} from "@/lib/docxPaperExport";
+  downloadCbseMarkingSchemePdf,
+  downloadCbsePaperPdf,
+  type PdfPaperInput,
+} from "@/lib/pdfPaperExport";
 import {
   formatSubjectLabel,
   getAllowedQuestionTypes,
@@ -79,6 +78,8 @@ interface ActiveQuizItem {
   passageHindi?: string;
   prompt: string;
   promptHindi?: string;
+  orPrompt?: string;
+  orPromptHindi?: string;
   options: string[];
   optionsHindi?: string[];
   visuallyImpairedPrompt?: string;
@@ -118,34 +119,30 @@ const BOARD_BLUEPRINT_SUMMARIES: Record<
 > = {
   math: {
     sections: [
-      { label: "Section A", detail: "18 MCQs + 2 Assertion-Reasoning (1M each)", marks: "20M" },
-      { label: "Section B", detail: "5 Very Short Answer questions (2M each)", marks: "10M" },
-      { label: "Section C", detail: "6 Short Answer questions (3M each)", marks: "18M" },
-      { label: "Section D", detail: "4 Long Answer questions (5M each)", marks: "20M" },
-      { label: "Section E", detail: "3 Case-Study units (4M each)", marks: "12M" },
+      { label: "Section A", detail: "18 MCQs + 2 Assertion–Reason (1M each)", marks: "20M" },
+      { label: "Section B", detail: "5 VSA (2M each · 2 internal OR choices)", marks: "10M" },
+      { label: "Section C", detail: "6 SA (3M each · 2 internal OR choices)", marks: "18M" },
+      { label: "Section D", detail: "4 LA (5M each · 2 internal OR choices)", marks: "20M" },
+      { label: "Section E", detail: "3 Case-Study units (1+1+2M · OR in 2M)", marks: "12M" },
     ],
-    note: "Official 80-Mark, 3-Hour CBSE Class 10 Mathematics blueprint (38 questions).",
+    note: "Official 2025–26 80-Mark, 3-Hour CBSE Class 10 Mathematics blueprint (38 questions, exact 30/4/1 format).",
   },
   science: {
     sections: [
-      { label: "Section A", detail: "16 MCQs + 4 Assertion-Reasoning (1M each)", marks: "20M" },
-      { label: "Section B", detail: "6 Very Short Answer questions (2M each)", marks: "12M" },
-      { label: "Section C", detail: "7 Short Answer questions (3M each)", marks: "21M" },
-      { label: "Section D", detail: "3 Long Answer questions (5M each)", marks: "15M" },
-      { label: "Section E", detail: "3 Case-Study / Source units (4M each)", marks: "12M" },
+      { label: "Section A — Biology", detail: "7 MCQs + 2 A–R + 3 VSA + 2 SA + 1 CBQ + 1 LA", marks: "30M" },
+      { label: "Section B — Chemistry", detail: "7 MCQs + 1 A–R + 1 VSA + 2 SA + 1 CBQ + 1 LA", marks: "25M" },
+      { label: "Section C — Physics", detail: "2 MCQs + 1 A–R + 2 VSA + 3 SA + 1 CBQ + 1 LA", marks: "25M" },
     ],
-    note: "Official 80-Mark, 3-Hour CBSE Class 10 Science (086) blueprint (39 questions).",
+    note: "Official 2025–26 80-Mark, 3-Hour CBSE Class 10 Science (086) discipline-based blueprint (39 questions).",
   },
   sst: {
     sections: [
-      { label: "Section A", detail: "16 MCQs + 2 Assertion-Reasoning + 2 Picture-Based", marks: "20M" },
-      { label: "Section B", detail: "4 Very Short Answer questions (2M each)", marks: "8M" },
-      { label: "Section C", detail: "5 Short Answer questions (3M each)", marks: "15M" },
-      { label: "Section D", detail: "4 Long Answer questions (5M each)", marks: "20M" },
-      { label: "Section E", detail: "3 Case-Based questions (4M each)", marks: "12M" },
-      { label: "Section F", detail: "Map Skill / Application (History 2M + Geo 3M)", marks: "5M" },
+      { label: "Section A — History", detail: "Q1–4 MCQs + Q5 (2M) + Q6 (3M) + Q7 (5M) + Q8 CBQ (4M) + Q9 Map (2M)", marks: "20M" },
+      { label: "Section B — Geography", detail: "Q10–15 MCQs + Q16 (2M) + Q17 (5M) + Q18 CBQ (4M) + Q19 Map (3M)", marks: "20M" },
+      { label: "Section C — Political Science", detail: "Q20–23 MCQs + Q24–25 (2M) + Q26 (3M) + Q27 (5M) + Q28 CBQ (4M)", marks: "20M" },
+      { label: "Section D — Economics", detail: "Q29–34 MCQs + Q35–37 (3M each) + Q38 (5M)", marks: "20M" },
     ],
-    note: "Official 80-Mark, 3-Hour CBSE Class 10 Social Science (087) blueprint (37 questions).",
+    note: "Official 2025–26 80-Mark CBSE Social Science (087) 4-discipline blueprint (38 questions, exact SQP format).",
   },
   english: {
     sections: [
@@ -270,8 +267,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   // Active quiz / generated paper state
   const [generating, setGenerating] = useState(false);
   const [aiProgressLabel, setAiProgressLabel] = useState<string | null>(null);
-  const [exportingDocx, setExportingDocx] = useState<"paper" | "ms" | null>(null);
-  const [printMode, setPrintMode] = useState<"paper" | "ms">("paper");
+  const [exportingPdf, setExportingPdf] = useState<"paper" | "ms" | null>(null);
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [quizTitle, setQuizTitle] = useState("");
   const [paperSubtitle, setPaperSubtitle] = useState("");
@@ -671,6 +667,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
                 prompt: String(q.prompt ?? ""),
                 promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+                orPrompt: typeof q.orPrompt === "string" ? q.orPrompt : undefined,
+                orPromptHindi: typeof q.orPromptHindi === "string" ? q.orPromptHindi : undefined,
                 options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
                 optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
                 visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
@@ -726,6 +724,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
                     prompt: String(q.prompt ?? ""),
                     promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+                    orPrompt: typeof q.orPrompt === "string" ? q.orPrompt : undefined,
+                    orPromptHindi: typeof q.orPromptHindi === "string" ? q.orPromptHindi : undefined,
                     options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
                     optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
                     visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
@@ -806,6 +806,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
                 prompt: String(q.prompt ?? ""),
                 promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+                orPrompt: typeof q.orPrompt === "string" ? q.orPrompt : undefined,
+                orPromptHindi: typeof q.orPromptHindi === "string" ? q.orPromptHindi : undefined,
                 options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
                 optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
                 visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
@@ -852,6 +854,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             passageHindi: typeof q.passageHindi === "string" ? q.passageHindi : undefined,
             prompt: String(q.prompt ?? ""),
             promptHindi: typeof q.promptHindi === "string" ? q.promptHindi : undefined,
+            orPrompt: typeof q.orPrompt === "string" ? q.orPrompt : undefined,
+            orPromptHindi: typeof q.orPromptHindi === "string" ? q.orPromptHindi : undefined,
             options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? "")) : [],
             optionsHindi: Array.isArray(q.optionsHindi) ? q.optionsHindi.map((o) => String(o ?? "")) : undefined,
             visuallyImpairedPrompt: typeof q.visuallyImpairedPrompt === "string" ? q.visuallyImpairedPrompt : undefined,
@@ -963,7 +967,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
   };
 
-  const buildDocxPayload = (): DocxPaperInput => ({
+  const buildPdfPayload = (): PdfPaperInput => ({
     title: quizTitle || `CBSE Class 10 ${formatSubjectLabel(effectiveSubject, profile.mathLevel)}`,
     subjectId: effectiveSubject,
     subjectLabel: formatSubjectLabel(effectiveSubject, profile.mathLevel),
@@ -986,6 +990,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       passageHindi: q.passageHindi,
       prompt: q.prompt,
       promptHindi: q.promptHindi,
+      orPrompt: q.orPrompt,
+      orPromptHindi: q.orPromptHindi,
       options: q.options,
       optionsHindi: q.optionsHindi,
       visuallyImpairedPrompt: q.visuallyImpairedPrompt,
@@ -997,40 +1003,25 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     paperStyle,
     bilingualHindi,
     includeVisuallyImpaired,
-    setLabel: "SET-1",
-    seriesLabel: "Series: CBSE/X/2026-27",
-    sessionLabel: "2026-27",
+    setLabel: "SET ~ 1",
+    seriesLabel: "CBSE/X/26",
+    sessionLabel: "2025-26",
   });
 
-  const handlePrintPdf = (kind: "paper" | "ms") => {
-    if (quizItems.length === 0) return;
-    setPrintMode(kind);
-    window.setTimeout(() => {
-      document.body.classList.add("printing-cbse-paper");
-      try {
-        window.print();
-      } finally {
-        window.setTimeout(() => {
-          document.body.classList.remove("printing-cbse-paper");
-        }, 400);
-      }
-    }, 80);
-  };
-
-  const handleDownloadDocx = async (kind: "paper" | "ms") => {
-    if (quizItems.length === 0 || exportingDocx) return;
-    setExportingDocx(kind);
+  const handleDownloadPdf = async (kind: "paper" | "ms") => {
+    if (quizItems.length === 0 || exportingPdf) return;
+    setExportingPdf(kind);
     try {
-      const payload = buildDocxPayload();
+      const payload = buildPdfPayload();
       const filename =
         kind === "paper"
-          ? await downloadCbsePaperDocx(payload)
-          : await downloadCbseMarkingSchemeDocx(payload);
-      onNotify(`Downloaded official CBSE format ${kind === "paper" ? "Question Paper" : "Marking Scheme"}: ${filename}`);
+          ? await downloadCbsePaperPdf(payload)
+          : await downloadCbseMarkingSchemePdf(payload);
+      onNotify(`Downloaded ${kind === "paper" ? "Question Paper" : "Marking Scheme"} PDF: ${filename}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not export .DOCX file. Please try again.");
+      onNotify(err instanceof Error ? err.message : "Could not generate PDF file. Please try again.");
     } finally {
-      setExportingDocx(null);
+      setExportingPdf(null);
     }
   };
 
@@ -1238,22 +1229,22 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
             <button
               type="button"
-              disabled={exportingDocx !== null}
-              onClick={() => void handleDownloadDocx("paper")}
-              className="min-h-[46px] px-4 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[14px] font-semibold flex items-center gap-2 disabled:opacity-60"
+              disabled={exportingPdf !== null}
+              onClick={() => void handleDownloadPdf("paper")}
+              className="min-h-[46px] px-4 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[14px] font-semibold flex items-center gap-2 disabled:opacity-60 transition-colors"
             >
-              {exportingDocx === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              <span>Download .DOCX Paper</span>
+              {exportingPdf === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>{exportingPdf === "paper" ? "Building PDF..." : "Download Paper (.PDF)"}</span>
             </button>
 
             <button
               type="button"
-              disabled={exportingDocx !== null}
-              onClick={() => void handleDownloadDocx("ms")}
-              className="min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[14px] font-semibold flex items-center gap-2 disabled:opacity-60"
+              disabled={exportingPdf !== null}
+              onClick={() => void handleDownloadPdf("ms")}
+              className="min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[14px] font-semibold flex items-center gap-2 disabled:opacity-60 transition-colors"
             >
-              {exportingDocx === "ms" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              <span>Download MS .DOCX</span>
+              {exportingPdf === "ms" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>{exportingPdf === "ms" ? "Building MS..." : "Download MS (.PDF)"}</span>
             </button>
           </div>
         </div>
@@ -1304,40 +1295,22 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
             <button
               type="button"
-              onClick={() => handlePrintPdf("paper")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[14px] font-semibold flex items-center gap-1.5"
+              disabled={exportingPdf !== null}
+              onClick={() => void handleDownloadPdf("paper")}
+              className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-[14px] font-semibold flex items-center gap-1.5 transition-colors"
             >
-              <Printer className="w-4 h-4" />
-              <span>Save .PDF Paper</span>
+              {exportingPdf === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>{exportingPdf === "paper" ? "Creating PDF..." : "Download Paper (.PDF)"}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => handlePrintPdf("ms")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-indigo-600 dark:text-indigo-400 text-[14px] font-semibold flex items-center gap-1.5"
+              disabled={exportingPdf !== null}
+              onClick={() => void handleDownloadPdf("ms")}
+              className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[14px] font-semibold flex items-center gap-1.5 transition-colors"
             >
-              <Printer className="w-4 h-4" />
-              <span>MS .PDF</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={exportingDocx !== null}
-              onClick={() => void handleDownloadDocx("paper")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[14px] font-semibold flex items-center gap-1.5"
-            >
-              {exportingDocx === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              <span>.DOCX Paper</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={exportingDocx !== null}
-              onClick={() => void handleDownloadDocx("ms")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] disabled:opacity-60 border border-[var(--border-hairline)] text-emerald-600 dark:text-emerald-400 text-[14px] font-semibold flex items-center gap-1.5"
-            >
-              {exportingDocx === "ms" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              <span>MS .DOCX</span>
+              {exportingPdf === "ms" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>{exportingPdf === "ms" ? "Creating MS..." : "Download MS (.PDF)"}</span>
             </button>
 
             <button
@@ -1353,7 +1326,6 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             </button>
           </div>
         </div>
-        <CbsePrintSheet paper={buildDocxPayload()} mode={printMode} />
 
         <article className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-6 sm:p-8 space-y-6">
           <header className="pb-5 border-b border-[var(--border-hairline)] space-y-2">
@@ -1436,6 +1408,28 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                         <div className="text-[17px] text-[var(--text-primary)] leading-[1.65]">
                           <MathText text={q.prompt} />
                         </div>
+
+                        {q.promptHindi && bilingualHindi && (
+                          <div className="text-[15.5px] text-[var(--text-secondary)] leading-[1.6]" style={{ fontFamily: '"Noto Sans Devanagari", sans-serif' }}>
+                            <MathText text={q.promptHindi} />
+                          </div>
+                        )}
+
+                        {q.orPrompt && (
+                          <div className="space-y-2 pt-1">
+                            <div className="text-center text-[13px] font-bold tracking-wider text-[var(--text-muted)]">
+                              {bilingualHindi ? "अथवा / OR" : "OR"}
+                            </div>
+                            <div className="text-[16.5px] text-[var(--text-primary)] leading-[1.65]">
+                              <MathText text={q.orPrompt} />
+                            </div>
+                            {q.orPromptHindi && bilingualHindi && (
+                              <div className="text-[15px] text-[var(--text-secondary)] leading-[1.6]" style={{ fontFamily: '"Noto Sans Devanagari", sans-serif' }}>
+                                <MathText text={q.orPromptHindi} />
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {q.options.length > 0 && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
@@ -1546,12 +1540,21 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             )}
             <button
               type="button"
-              disabled={exportingDocx !== null}
-              onClick={() => void handleDownloadDocx("paper")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-emerald-600 dark:text-emerald-400 text-[13px] font-semibold flex items-center gap-1.5 disabled:opacity-60"
+              disabled={exportingPdf !== null}
+              onClick={() => void handleDownloadPdf("paper")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-indigo-600 dark:text-indigo-400 text-[13px] font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors"
             >
-              {exportingDocx === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              <span>.DOCX</span>
+              {exportingPdf === "paper" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>Paper .PDF</span>
+            </button>
+            <button
+              type="button"
+              disabled={exportingPdf !== null}
+              onClick={() => void handleDownloadPdf("ms")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-emerald-600 dark:text-emerald-400 text-[13px] font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+            >
+              {exportingPdf === "ms" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              <span>MS .PDF</span>
             </button>
           </div>
 
@@ -2367,10 +2370,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-[15px] font-bold text-[var(--text-primary)]">
-                  Paper Export Format (.PDF & .DOCX)
+                  Paper Download Format (.PDF + Marking Scheme .PDF)
                 </h3>
                 <p className="text-[13px] text-[var(--text-muted)]">
-                  Choose CBSE Sample Question Paper (SQP) layout or Official Board Examination booklet format
+                  Download directly as an official CBSE SQP or Board Exam booklet PDF with a separate Marking Scheme PDF
                 </p>
               </div>
               <div className="inline-flex rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 gap-1">
@@ -2430,6 +2433,30 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           <div className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/40 text-red-600 dark:text-red-400 text-[14px]">
             {builderError}
           </div>
+        )}
+
+        {generating && (
+          <GenerationLoader
+            title={
+              source === "ai"
+                ? aiExactBoardPaper
+                  ? "Generating Exact 80-Mark CBSE Board Paper"
+                  : "Generating AI CBSE Practice Set"
+                : "Assembling Your CBSE Paper"
+            }
+            stageLabel={aiProgressLabel || "Structuring board-level questions and step-wise marking scheme..."}
+            activeStageIndex={
+              !aiProgressLabel
+                ? 0
+                : aiProgressLabel.toLowerCase().includes("blueprint")
+                  ? 0
+                  : aiProgressLabel.toLowerCase().includes("completed") || aiProgressLabel.toLowerCase().includes("batch 2")
+                    ? 2
+                    : aiProgressLabel.toLowerCase().includes("final")
+                      ? 3
+                      : 1
+            }
+          />
         )}
 
         {/* Footer Launch Bar */}

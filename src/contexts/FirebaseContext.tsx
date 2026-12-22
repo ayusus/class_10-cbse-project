@@ -249,7 +249,11 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const photoURL = sanitizePhotoUrl(currentUser.photoURL);
       const mathLevel = normalizeMathLevel(input.profile.mathLevel);
       const secondLanguage = normalizeLanguage(input.profile.secondLanguage);
-      const targetPercentage = clampNumber(Math.round(input.profile.targetPercentage), 40, 100);
+      const targetPercentage = clampNumber(
+        Math.round((Number(input.profile.targetPercentage) || 95) * 100) / 100,
+        1,
+        100,
+      );
       const dailyGoalHours = clampNumber(Number(input.profile.dailyGoalHours) || 3, 0.5, 16);
       const firstExamDate = sanitizeExamDate(input.profile.firstExamDate);
 

@@ -40,20 +40,34 @@ function tokenizeInline(line: string): Segment[] {
   return segments;
 }
 
+const KATEX_CACHE = new Map<string, string>();
+const MAX_KATEX_CACHE = 800;
+
 function renderKatexSafe(tex: string, displayMode: boolean): string | null {
+  const cacheKey = `${displayMode ? "D" : "I"}::${tex}`;
+  const cached = KATEX_CACHE.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
   try {
-    return katex.renderToString(tex, {
+    const html = katex.renderToString(tex, {
       displayMode,
       throwOnError: false,
       strict: false,
       trust: false,
     });
+    if (KATEX_CACHE.size >= MAX_KATEX_CACHE) {
+      const oldestKey = KATEX_CACHE.keys().next().value;
+      if (oldestKey !== undefined) KATEX_CACHE.delete(oldestKey);
+    }
+    KATEX_CACHE.set(cacheKey, html);
+    return html;
   } catch {
     return null;
   }
 }
 
-export const MathText: React.FC<MathTextProps> = ({ text, className = "" }) => {
+const MathTextInner: React.FC<MathTextProps> = ({ text, className = "" }) => {
   const safeText = typeof text === "string" ? text : text == null ? "" : String(text);
   if (!safeText) {
     return null;
@@ -117,3 +131,5 @@ export const MathText: React.FC<MathTextProps> = ({ text, className = "" }) => {
     </div>
   );
 };
+
+export const MathText = React.memo(MathTextInner);

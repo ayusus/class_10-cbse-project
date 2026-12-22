@@ -276,6 +276,7 @@ export interface AppSettings {
   sstIncludeInTextDefault: boolean;
   autoSaveEnabled: boolean;
   reducedMotion: boolean;
+  avatarDataUrl?: string;
 }
 
 const SETTINGS_STORAGE_KEY = "c10_app_settings_v1";
@@ -343,6 +344,10 @@ export function loadAppSettings(): AppSettings {
       sstIncludeInTextDefault: parsed.sstIncludeInTextDefault !== false,
       autoSaveEnabled: parsed.autoSaveEnabled !== false,
       reducedMotion: Boolean(parsed.reducedMotion),
+      avatarDataUrl:
+        typeof parsed.avatarDataUrl === "string" && parsed.avatarDataUrl.startsWith("data:image/")
+          ? parsed.avatarDataUrl
+          : undefined,
     };
   } catch {
     return DEFAULT_APP_SETTINGS;

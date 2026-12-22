@@ -4,6 +4,7 @@ import { LeaderboardView } from "@/components/LeaderboardView";
 import { Onboarding } from "@/components/Onboarding";
 import { PracticeView } from "@/components/PracticeView";
 import { ProfileModal, type SettingsTabId } from "@/components/ProfileModal";
+import { QuickRevisionView } from "@/components/QuickRevisionView";
 import { StudyTimerSidebar, type FocusTimerController } from "@/components/StudyTimerSidebar";
 import { SyllabusView } from "@/components/SyllabusView";
 import { TodayView } from "@/components/TodayView";
@@ -530,13 +531,24 @@ export const App: React.FC = () => {
     await loadWorkspaceData(true);
   };
 
-  const handleSaveSubjectTargets = async (subjectTargets: Record<string, number>) => {
+  const handleSaveSubjectTargets = async (
+    subjectTargets: Record<string, number>,
+    targetPercentage?: number,
+  ) => {
     try {
-      const updated = normalizeProfile(await api.updateProfile({ subjectTargets }));
+      const payload: { subjectTargets: Record<string, number>; targetPercentage?: number } = {
+        subjectTargets,
+      };
+      if (typeof targetPercentage === "number" && Number.isFinite(targetPercentage)) {
+        payload.targetPercentage = Math.max(1, Math.min(100, Math.round(targetPercentage * 100) / 100));
+      }
+      const updated = normalizeProfile(await api.updateProfile(payload));
       setProfile(updated);
       profileRef.current = updated;
       void loadWorkspaceData(true);
-      showToast(`Saved board exam targets — Aggregate: ${updated.targetPercentage}%`);
+      showToast(
+        `Saved board exam targets — Aggregate: ${Number(updated.targetPercentage).toFixed(2).replace(/\.?0+$/, "")}%`,
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not save board exam targets.");
     }
@@ -820,10 +832,54 @@ export const App: React.FC = () => {
     setSettingsOpen(true);
   }, []);
 
+  const handleOpenThemes = useCallback(() => openSettingsAt("appearance"), [openSettingsAt]);
+  const handleOpenProfileSettings = useCallback(() => openSettingsAt("profile"), [openSettingsAt]);
+  const handleOpenCloudTab = useCallback(() => setActiveTab("leaderboard"), []);
+  const handleConsumeLaunchConfig = useCallback(() => setLaunchPracticeConfig(null), []);
+  const handleDataChanged = useCallback(() => loadWorkspaceData(true), [loadWorkspaceData]);
+  const handleSyncNowFromView = useCallback(() => handleSyncCloudNow(true), [handleSyncCloudNow]);
+
   if (booting) {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-secondary)] text-[17px]">
-        Loading Class 10 Board Prep...
+      <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col">
+        <div className="h-[68px] border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl animate-skeleton" />
+            <div className="w-44 h-5 rounded-lg animate-skeleton" />
+          </div>
+          <div className="hidden md:flex items-center gap-2">
+            {[72, 82, 76, 68, 82, 76].map((w, i) => (
+              <div key={i} className="h-9 rounded-xl animate-skeleton" style={{ width: w }} />
+            ))}
+          </div>
+          <div className="w-28 h-10 rounded-xl animate-skeleton" />
+        </div>
+        <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-6">
+          <div className="w-full lg:w-[320px] h-[420px] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4 shrink-0">
+            <div className="w-32 h-5 rounded-lg animate-skeleton" />
+            <div className="w-40 h-40 rounded-full mx-auto animate-skeleton" />
+            <div className="h-11 rounded-xl animate-skeleton" />
+          </div>
+          <div className="flex-1 space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {[0, 1, 2, 3].map((k) => (
+                <div
+                  key={k}
+                  className="h-28 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-3"
+                >
+                  <div className="w-24 h-3.5 rounded animate-skeleton" />
+                  <div className="w-16 h-7 rounded-lg animate-skeleton" />
+                </div>
+              ))}
+            </div>
+            <div className="h-72 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-4">
+              <div className="w-48 h-6 rounded-lg animate-skeleton" />
+              <div className="h-12 rounded-xl animate-skeleton" />
+              <div className="h-12 rounded-xl animate-skeleton" />
+              <div className="h-12 rounded-xl animate-skeleton" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -839,11 +895,12 @@ export const App: React.FC = () => {
         onSelectTab={setActiveTab}
         profile={profile}
         themeId={settings.themeId}
-        onOpenThemes={() => openSettingsAt("appearance")}
-        onOpenSettings={() => openSettingsAt("profile")}
+        onOpenThemes={handleOpenThemes}
+        onOpenSettings={handleOpenProfileSettings}
         missedCount={missedCount}
         cloudConnected={Boolean(firebaseUser)}
-        onOpenCloud={() => setActiveTab("leaderboard")}
+        onOpenCloud={handleOpenCloudTab}
+        avatarDataUrl={settings.avatarDataUrl}
       />
 
       {/* Two-Column Shell: Persistent Customizable Study Timer + Main Content */}
@@ -853,10 +910,11 @@ export const App: React.FC = () => {
           overview={overview}
           chapters={effectiveChapters}
           timer={timerController}
-          onEditProfile={() => openSettingsAt("profile")}
+          onEditProfile={handleOpenProfileSettings}
         />
 
         <main className="flex-1 w-full min-w-0">
+          <div key={activeTab} className="animate-view-enter">
           {activeTab === "today" && (
             <TodayView
               profile={profile}
@@ -874,6 +932,7 @@ export const App: React.FC = () => {
               onSaveSubjectTargets={handleSaveSubjectTargets}
               onLaunchPractice={handleLaunchPractice}
               onAskTutor={handleAskTutor}
+              onNotify={showToast}
             />
           )}
 
@@ -896,8 +955,8 @@ export const App: React.FC = () => {
               missedCount={missedCount}
               defaultSstIncludeInText={settings.sstIncludeInTextDefault}
               launchConfig={launchPracticeConfig}
-              onConsumeLaunchConfig={() => setLaunchPracticeConfig(null)}
-              onDataChanged={() => loadWorkspaceData(true)}
+              onConsumeLaunchConfig={handleConsumeLaunchConfig}
+              onDataChanged={handleDataChanged}
               onAskTutor={handleAskTutor}
               onNotify={showToast}
             />
@@ -912,6 +971,14 @@ export const App: React.FC = () => {
               onUpdatePaperStatus={handleUpdatePaperStatus}
               onAddPaperTarget={handleAddPaperTarget}
               onLaunchPractice={handleLaunchPractice}
+              onAskTutor={handleAskTutor}
+            />
+          )}
+
+          {activeTab === "revision" && (
+            <QuickRevisionView
+              profile={profile}
+              activeSubjects={activeSubjects}
               onAskTutor={handleAskTutor}
             />
           )}
@@ -935,11 +1002,13 @@ export const App: React.FC = () => {
               overview={overview}
               chapters={effectiveChapters}
               papers={papers}
-              onSyncNow={() => handleSyncCloudNow(true)}
+              onSyncNow={handleSyncNowFromView}
               onRestoreFromCloud={handleRestoreFromCloud}
               onNotify={showToast}
+              localAvatarUrl={settings.avatarDataUrl}
             />
           )}
+          </div>
         </main>
       </div>
 

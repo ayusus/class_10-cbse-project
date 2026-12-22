@@ -15,6 +15,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { MathText } from "@/components/MathText";
 import { OFFICIAL_CBSE_LINKS, REFERENCE_SHEETS } from "@/data/referenceSheets";
 import { api } from "@/lib/api";
+import { getDirectMsPdfUrl, getDirectPaperPdfUrl } from "@/lib/paperPdfUrl";
 import {
   formatSubjectLabel,
   getAllowedQuestionTypes,
@@ -56,7 +57,7 @@ const SOLVABLE_CATEGORIES: Array<"All" | Exclude<PaperCategory, "Marking Scheme"
 
 type SolveFilterStatus = "All" | "Not Started" | "Solved";
 
-export const VaultView: React.FC<VaultViewProps> = ({
+export const VaultView: React.FC<VaultViewProps> = React.memo(({
   profile,
   chapters,
   papers,
@@ -354,15 +355,19 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       {paper.qpSets && paper.qpSets.length > 0 && (
                         <div className="pt-1 flex flex-wrap items-center gap-1.5">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] mr-1">
-                            Q.P. Sets:
+                            Q.P. Sets (PDF):
                           </span>
                           {paper.qpSets.map((setCode) => (
-                            <span
+                            <a
                               key={setCode}
-                              className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-hairline)] text-[var(--text-primary)]"
+                              href={getDirectPaperPdfUrl(paper, setCode)}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={`Open CBSE Q.P. Set ${setCode} PDF directly`}
+                              className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-inset)] hover:bg-indigo-600 hover:text-white border border-[var(--border-hairline)] hover:border-indigo-500 text-[var(--text-primary)] transition-colors"
                             >
                               {setCode}
-                            </span>
+                            </a>
                           ))}
                         </div>
                       )}
@@ -401,31 +406,23 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       {/* Official Paper Link + Add Solve Target */}
                       <div className="flex flex-wrap items-center gap-2">
                         <a
-                          href={paper.officialUrl}
+                          href={getDirectPaperPdfUrl(paper)}
                           target="_blank"
                           rel="noreferrer"
                           className="min-h-[40px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[13px] font-semibold flex items-center gap-1.5"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
-                          <span>
-                            {paper.fileKind === "zip"
-                              ? "Download Board Sets (.ZIP)"
-                              : "Open Official Paper (PDF)"}
-                          </span>
+                          <span>Open Paper (PDF)</span>
                         </a>
                         {paper.markingSchemeUrl && (
                           <a
-                            href={paper.markingSchemeUrl}
+                            href={getDirectMsPdfUrl(paper) ?? paper.markingSchemeUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-inset)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[13px] font-semibold flex items-center gap-1.5"
                           >
                             <FileText className="w-3.5 h-3.5 text-emerald-500" />
-                            <span>
-                              {paper.markingSchemeUrl.toLowerCase().endsWith(".zip")
-                                ? "Official MS (.ZIP)"
-                                : "Official MS (PDF)"}
-                            </span>
+                            <span>Open MS (PDF)</span>
                           </a>
                         )}
                         <button
@@ -521,17 +518,13 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
                   <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-2">
                     <a
-                      href={ms.officialUrl}
+                      href={getDirectMsPdfUrl(ms) ?? ms.officialUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[14px] font-semibold flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-4 h-4" />
-                      <span>
-                        {ms.fileKind === "zip"
-                          ? "Download Official MS (.ZIP)"
-                          : "Open Official MS (PDF)"}
-                      </span>
+                      <span>Open MS (PDF)</span>
                     </a>
                   </div>
                 </article>
@@ -987,4 +980,4 @@ export const VaultView: React.FC<VaultViewProps> = ({
       )}
     </div>
   );
-};
+});

@@ -1,5 +1,6 @@
 import {
   Calendar,
+  Camera,
   Check,
   Clock,
   Cloud,
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sliders,
+  Trash2,
   Upload,
   User,
   X,
@@ -26,6 +28,7 @@ import {
 import { api } from "@/lib/api";
 import type { DailyProgressCheckpoint } from "@/lib/autoSave";
 import { normalizeBoardExamDate } from "@/lib/boardDate";
+import { clampPct2 } from "@/lib/marksAnalytics";
 import type { MathLevel, SecondLanguageId, StudentProfile } from "@/types";
 
 export type SettingsTabId = "appearance" | "profile" | "study" | "backup";
@@ -104,6 +107,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [restoringDate, setRestoringDate] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const avatarFileRef = useRef<HTMLInputElement>(null);
+  const [processingAvatar, setProcessingAvatar] = useState(false);
 
   const darkThemes = useMemo(() => COLOR_THEMES.filter((t) => t.mode === "dark"), []);
   const lightThemes = useMemo(() => COLOR_THEMES.filter((t) => t.mode === "light"), []);
@@ -117,7 +122,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         displayName: displayName.trim() || profile.displayName,
         mathLevel,
         secondLanguage,
-        targetPercentage: Math.min(100, Math.max(40, Number(targetPercentage) || 95)),
+        targetPercentage: clampPct2(Number(targetPercentage), 95),
         dailyGoalHours: Math.min(16, Math.max(0.5, Number(dailyGoalHours) || 3)),
         firstExamDate: firstExamDate || null,
       });
@@ -188,6 +193,58 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const handlePickTheme = (themeId: ThemeId) => {
     onUpdateSettings({ themeId });
+  };
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select a valid image file (PNG, JPG, or WebP).");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setError("Image is too large. Please pick a photo under 8 MB.");
+      e.target.value = "";
+      return;
+    }
+    setProcessingAvatar(true);
+    setError(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read image file."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Could not decode image."));
+          img.onload = () => {
+            const size = 160;
+            const canvas = document.createElement("canvas");
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              reject(new Error("Canvas unavailable."));
+              return;
+            }
+            const side = Math.min(img.width, img.height);
+            const sx = (img.width - side) / 2;
+            const sy = (img.height - side) / 2;
+            ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+            resolve(canvas.toDataURL("image/jpeg", 0.82));
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+      onUpdateSettings({ avatarDataUrl: dataUrl });
+      onNotify("Profile photo updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not process profile photo.");
+    } finally {
+      setProcessingAvatar(false);
+      e.target.value = "";
+    }
   };
 
   const tabs: Array<{ id: SettingsTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -463,6 +520,69 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           {/* =============================================================== */}
           {activeTab === "profile" && (
             <form onSubmit={handleSave} className="space-y-4">
+              {/* Profile Picture Upload */}
+              <div className="p-4 rounded-2xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="w-16 h-16 rounded-full overflow-hidden shrink-0 border-2 border-indigo-500/60 bg-[var(--bg-surface)] flex items-center justify-center">
+                  {settings.avatarDataUrl ? (
+                    <img
+                      src={settings.avatarDataUrl}
+                      alt={displayName || profile.displayName}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[20px] font-bold text-indigo-500 dark:text-indigo-400">
+                      {(displayName || profile.displayName || "S")
+                        .trim()
+                        .split(/\s+/)
+                        .map((p) => p[0])
+                        .join("")
+                        .slice(0, 2)
+                        .toUpperCase()}
+                    </span>
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[15px] font-bold text-[var(--text-primary)]">
+                    Profile Picture
+                  </div>
+                  <p className="text-[13px] text-[var(--text-muted)]">
+                    Shown in your top bar and on your leaderboard row (auto-cropped &amp; saved locally).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    ref={avatarFileRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleAvatarFileChange(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={processingAvatar}
+                    onClick={() => avatarFileRef.current?.click()}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-[13.5px] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>{processingAvatar ? "Saving..." : "Upload Photo"}</span>
+                  </button>
+                  {settings.avatarDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ avatarDataUrl: undefined });
+                        onNotify("Profile photo removed.");
+                      }}
+                      aria-label="Remove profile photo"
+                      className="min-h-[40px] px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-rose-500 text-[13.5px] font-semibold flex items-center gap-1 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span className="hidden sm:inline">Remove</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[15px] font-semibold text-[var(--text-secondary)] mb-1.5">
                   Your Name
@@ -515,12 +635,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   </label>
                   <input
                     type="number"
-                    min={40}
+                    step="0.01"
+                    inputMode="decimal"
+                    min={1}
                     max={100}
                     value={targetPercentage}
                     onChange={(e) => setTargetPercentage(e.target.value)}
                     className="w-full min-h-[46px] px-3 rounded-xl bg-[var(--bg-inset)] border border-[var(--border-hairline)] font-mono-num text-[16px] text-[var(--text-primary)]"
                   />
+                  <p className="text-[11.5px] text-[var(--text-muted)] mt-1">
+                    Up to 2 decimals (e.g. 95.75)
+                  </p>
                 </div>
 
                 <div>

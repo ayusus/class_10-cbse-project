@@ -24,6 +24,8 @@
     "express": "^5.1.0",
     "fastify": "^5.8.5",
     "firebase": "^13.5.1",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "katex": "^0.16.21",
     "lucide-react": "^0.511.0",
     "pg": "^8.20.0",

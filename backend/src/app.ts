@@ -31,6 +31,7 @@ import {
 import { generateAiCbseQuiz } from "./aiQuizGenerator.js";
 import { getBoardPaperBlueprint } from "./cbseBlueprints.js";
 import { CBSE_PAPERS_CATALOG, getPapersForProfile } from "./papersCatalog.js";
+import { extractPdfFromRemoteZip, findCatalogPaperById } from "./cbseZipPdf.js";
 import { runCbseTutorChat } from "./tutor.js";
 import {
   buildBoardPaperFromPyqs,
@@ -272,7 +273,7 @@ function normalizeSubjectTargets(
   const result: Record<string, number> = {};
   for (const sid of active) {
     const val = Number(existing[sid]);
-    result[sid] = Number.isFinite(val) && val >= 1 && val <= 100 ? Math.round(val * 10) / 10 : fallbackPct;
+    result[sid] = Number.isFinite(val) && val >= 1 && val <= 100 ? Math.round(val * 100) / 100 : Math.round(fallbackPct * 100) / 100;
   }
   return result;
 }
@@ -771,11 +772,13 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
       ...(patch.subjectTargets ?? {}),
     };
     const activeSubjs = getSelectedSubjectIds(nextSecondLanguage);
-    let nextTargetPct = patch.targetPercentage ?? Number(current.target_percentage);
-    if (patch.subjectTargets && Object.keys(patch.subjectTargets).length > 0) {
+    let nextTargetPct = patch.targetPercentage !== undefined
+      ? Math.round(patch.targetPercentage * 100) / 100
+      : Math.round(Number(current.target_percentage) * 100) / 100;
+    if (patch.subjectTargets && Object.keys(patch.subjectTargets).length > 0 && patch.targetPercentage === undefined) {
       const normalized = normalizeSubjectTargets(mergedTargets, nextSecondLanguage, nextTargetPct);
       const sum = activeSubjs.reduce((acc, sid) => acc + (normalized[sid] ?? nextTargetPct), 0);
-      nextTargetPct = Math.round((sum / activeSubjs.length) * 10) / 10;
+      nextTargetPct = Math.round((sum / activeSubjs.length) * 100) / 100;
     }
 
     const profile = {
@@ -1739,6 +1742,50 @@ export async function buildApp({ pool, config }: Dependencies): Promise<FastifyI
     });
 
     return reply.send(generated);
+  });
+
+  // Direct inline PDF viewer for official CBSE Board Papers, SQPs, and Marking Schemes
+  app.get("/api/v1/papers/pdf", async (request, reply) => {
+    const query = z.object({
+      paperId: z.string().min(1).max(120),
+      kind: z.enum(["qp", "ms"]).default("qp"),
+      set: z.string().max(40).optional(),
+    }).parse(request.query);
+
+    const paper = findCatalogPaperById(query.paperId);
+    if (!paper) {
+      throw new ApiError(404, "PAPER_NOT_FOUND", "Paper was not found in the CBSE Class 10 catalog.");
+    }
+
+    const targetUrl =
+      query.kind === "ms"
+        ? paper.markingSchemeUrl ?? (paper.category === "Marking Scheme" ? paper.officialUrl : undefined)
+        : paper.officialUrl;
+
+    if (!targetUrl) {
+      throw new ApiError(404, "PDF_NOT_FOUND", "Requested PDF file is not available for this paper.");
+    }
+
+    // Already a direct PDF (SQPs, CFPQs, 2025 French/Sanskrit): redirect straight to the official PDF
+    if (!targetUrl.toLowerCase().endsWith(".zip")) {
+      return reply.redirect(targetUrl);
+    }
+
+    // Official CBSE ZIP archive: extract just the single matching PDF via HTTP Range (no 60 MB download!)
+    try {
+      const extracted = await extractPdfFromRemoteZip(targetUrl, paper, query.set);
+      if (extracted) {
+        reply.header("Content-Type", "application/pdf");
+        reply.header("Content-Disposition", `inline; filename="${extracted.filename}"`);
+        reply.header("Cache-Control", "public, max-age=86400, s-maxage=86400");
+        return reply.send(extracted.buffer);
+      }
+    } catch (err) {
+      app.log.warn({ err, paperId: query.paperId, kind: query.kind, set: query.set }, "ZIP-to-PDF range fallback");
+    }
+
+    // Fallback: redirect straight to the official CBSE file (never an HTML portal page)
+    return reply.redirect(targetUrl);
   });
 
   // CBSE SQPs, Board Papers, Marking Schemes & Practice Papers Tracker

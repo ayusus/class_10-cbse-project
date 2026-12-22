@@ -1,6 +1,7 @@
 import { Check, Pause, Play, RotateCcw } from "lucide-react";
 import React, { useMemo, useState } from "react";
 import { computeDaysToBoards } from "@/lib/boardDate";
+import { formatPct, round2 } from "@/lib/marksAnalytics";
 import {
   formatSubjectLabel,
   type ChapterRow,
@@ -70,8 +71,8 @@ export const StudyTimerSidebar: React.FC<StudyTimerSidebarProps> = ({
   const readinessPct =
     totalCheckpoints > 0 ? Math.round((completedCheckpoints / totalCheckpoints) * 100) : 0;
 
-  const projectedScore = overview?.projectedScore ?? 0;
-  const targetGap = Math.max(0, profile.targetPercentage - projectedScore);
+  const projectedScore = round2(overview?.projectedScore ?? 0);
+  const targetGap = Math.max(0, round2(profile.targetPercentage - projectedScore));
   const boardCountdown = useMemo(
     () => computeDaysToBoards(profile.firstExamDate),
     [profile.firstExamDate],
@@ -346,17 +347,17 @@ export const StudyTimerSidebar: React.FC<StudyTimerSidebarProps> = ({
           </div>
           <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
             Projected{" "}
-            <strong className="font-mono-num text-[var(--text-primary)]">{projectedScore}%</strong>{" "}
+            <strong className="font-mono-num text-[var(--text-primary)]">{formatPct(projectedScore)}</strong>{" "}
             vs Target{" "}
             <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">
-              {profile.targetPercentage}%
+              {formatPct(profile.targetPercentage)}
             </strong>
             {targetGap > 0 ? (
               <>
                 {" "}
                 — close{" "}
                 <strong className="font-mono-num text-amber-600 dark:text-amber-400">
-                  +{targetGap}%
+                  +{formatPct(targetGap)}
                 </strong>{" "}
                 in{" "}
                 <span className="font-mono-num text-[var(--text-primary)]">{daysToBoards}d</span>.

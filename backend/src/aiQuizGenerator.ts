@@ -39,6 +39,8 @@ export type AiGeneratedQuestion = {
   sectionLabel: string;
   prompt: string;
   promptHindi?: string | undefined;
+  orPrompt?: string | undefined;
+  orPromptHindi?: string | undefined;
   passage?: string | undefined;
   passageHindi?: string | undefined;
   options: string[];
@@ -341,14 +343,20 @@ export async function generateAiCbseQuiz(input: AiQuizRequest): Promise<AiGenera
 
   const extraFormatRules = [
     wantBilingualHindi
-      ? `9. BILINGUAL HINDI + ENGLISH BOARD FORMAT: For EVERY question, also provide an accurate CBSE Hindi (Devanagari) translation in \`promptHindi\`, \`passageHindi\` (when \`passage\` is present), and \`optionsHindi\` (matching the exact 4 options order for MCQ / Assertion-Reasoning; [] otherwise). Keep mathematical symbols and SI units intact.`
+      ? `9. BILINGUAL HINDI + ENGLISH BOARD FORMAT: For EVERY question, also provide an accurate CBSE Hindi (Devanagari) translation in \`promptHindi\`, \`passageHindi\` (when \`passage\` is present), \`orPromptHindi\` (when \`orPrompt\` is present), and \`optionsHindi\` (matching the exact 4 options order for MCQ / Assertion-Reasoning; [] otherwise). Keep mathematical symbols and SI units intact.`
       : "",
     wantVisuallyImpaired
-      ? `10. VISUALLY IMPAIRED CANDIDATES ALTERNATIVE: For any question involving a diagram, graph, figure, map, image, circuit, ray diagram, or visual interpretation (or at least 1–2 representative Case-Study/Picture-Based/Long questions per batch), provide a self-contained text-only NCERT-aligned alternative question in \`visuallyImpairedPrompt\`${wantBilingualHindi ? " and its Hindi translation in `visuallyImpairedPromptHindi`" : ""}. Leave empty string "" if the question needs no visual alternative.`
+      ? `10. VISUALLY IMPAIRED CANDIDATES ALTERNATIVE: For any question involving a diagram, graph, figure, map, cartoon, image, circuit, ray diagram, or visual interpretation (and ALWAYS for Map Skill-Based questions Q9/Q19 in SST and picture/cartoon MCQs), provide a self-contained text-only NCERT-aligned alternative question in \`visuallyImpairedPrompt\`${wantBilingualHindi ? " and its Hindi translation in `visuallyImpairedPromptHindi`" : ""}. Leave empty string "" if the question needs no visual alternative.`
       : "",
     isBoardExamStyle
-      ? `11. OFFICIAL CBSE BOARD EXAMINATION STYLE: Phrase questions strictly like real CBSE Class X Board Exam question papers (clear command words, internal "OR" choice hint where standard in Sections B/C/D, marks distribution in markingScheme).`
-      : `11. OFFICIAL CBSE SQP STYLE: Phrase questions strictly like the latest CBSE Class X Sample Question Paper (SQP) with official step-wise Marking Scheme value points.`,
+      ? `11. OFFICIAL CBSE BOARD EXAMINATION STYLE: Mirror real CBSE Class X Board Exam booklets (like Code 30/4/1). Use crisp command words ("Find", "Prove that", "Evaluate", "Analyse", "Justify"). For questions marked as having an internal OR choice (e.g., Maths Q22, Q24, Q26, Q29, Q32, Q33; SST Q5, Q6, Q7, Q17, Q27, Q38; Science LA questions), put the alternative question cleanly inside \`orPrompt\`${wantBilingualHindi ? " and `orPromptHindi`" : ""} without duplicating "OR".`
+      : `11. OFFICIAL CBSE SQP STYLE: Mirror the latest CBSE Class X 2025-26 Sample Question Paper (SQP) format with competency-based framing, Match-the-following tables formatted with clean pipe syntax ("| COLUMN I | COLUMN II |\\n|---|---|..."), concise source passages, and official step-wise Marking Scheme value points. Put internal OR choice alternatives cleanly in \`orPrompt\`.`,
+    input.subjectId === "sst"
+      ? `12. STRICT SST 2025-26 DISCIPLINE RULE: Follow the 4 separate 20-mark sections strictly — Section A (HISTORY only: Nationalism in Europe, Nationalism in India, Making of a Global World, Print Culture), Section B (GEOGRAPHY only), Section C (POLITICAL SCIENCE only), Section D (ECONOMICS only). Never put a Geography/Civics/Economics question inside Section A History or vice versa.`
+      : "",
+    input.subjectId === "science"
+      ? `12. STRICT SCIENCE 2025-26 DISCIPLINE RULE: Section A contains BIOLOGY chapters only (30M), Section B contains CHEMISTRY chapters only (25M), Section C contains PHYSICS chapters only (25M). Never mix disciplines across sections.`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -394,6 +402,7 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
     sectionLabel: { type: Type.STRING },
     passage: { type: Type.STRING },
     prompt: { type: Type.STRING },
+    orPrompt: { type: Type.STRING },
     options: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
@@ -409,6 +418,7 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
 
   if (wantBilingualHindi) {
     questionSchemaProps.promptHindi = { type: Type.STRING };
+    questionSchemaProps.orPromptHindi = { type: Type.STRING };
     questionSchemaProps.passageHindi = { type: Type.STRING };
     questionSchemaProps.optionsHindi = {
       type: Type.ARRAY,
@@ -523,6 +533,8 @@ ${sampleContext || "Standard CBSE board phrasing."}`;
       passageHindi: typeof q.passageHindi === "string" && q.passageHindi.trim().length > 0 ? q.passageHindi.trim() : undefined,
       prompt: String(q.prompt || ""),
       promptHindi: typeof q.promptHindi === "string" && q.promptHindi.trim().length > 0 ? q.promptHindi.trim() : undefined,
+      orPrompt: typeof q.orPrompt === "string" && q.orPrompt.trim().length > 0 ? q.orPrompt.trim() : undefined,
+      orPromptHindi: typeof q.orPromptHindi === "string" && q.orPromptHindi.trim().length > 0 ? q.orPromptHindi.trim() : undefined,
       options: opts,
       optionsHindi: optsHindi.length > 0 ? optsHindi : undefined,
       visuallyImpairedPrompt: viPrompt,

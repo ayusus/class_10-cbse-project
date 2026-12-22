@@ -13,18 +13,20 @@ interface TopBarProps {
   missedCount: number;
   cloudConnected?: boolean;
   onOpenCloud?: () => void;
+  avatarDataUrl?: string;
 }
 
 const TABS: Array<{ id: MainTab; label: string }> = [
   { id: "today", label: "Today" },
   { id: "syllabus", label: "Syllabus" },
   { id: "practice", label: "Practice" },
-  { id: "archive", label: "PYQs & Papers" },
+  { id: "archive", label: "Papers" },
+  { id: "revision", label: "Revision" },
   { id: "vault", label: "Material" },
   { id: "leaderboard", label: "Leaderboard" },
 ];
 
-export const TopBar: React.FC<TopBarProps> = ({
+export const TopBar: React.FC<TopBarProps> = React.memo(({
   activeTab,
   onSelectTab,
   profile,
@@ -34,6 +36,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   missedCount,
   cloudConnected = false,
   onOpenCloud,
+  avatarDataUrl,
 }) => {
   const activeTheme = getThemeOption(themeId);
 
@@ -60,8 +63,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
           </button>
 
-          {/* Zone 2: 4 Clean Single-Line Tabs (Desktop) */}
-          <nav aria-label="Main workspace navigation" className="hidden md:flex items-center gap-1.5">
+          {/* Zone 2: Clean Single-Line Tabs (Desktop) */}
+          <nav aria-label="Main workspace navigation" className="hidden md:flex items-center gap-1">
             {TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -69,7 +72,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectTab(tab.id)}
-                  className={`min-h-[44px] px-3.5 rounded-xl text-[15px] font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  className={`min-h-[42px] px-3 rounded-xl text-[14.5px] font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                     isActive
                       ? "bg-indigo-600 text-white shadow-sm"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
@@ -129,12 +132,20 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={onOpenSettings}
               aria-label="Open Settings Menu"
-              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[14px] font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[44px] px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[14px] font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Settings className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" />
+              {avatarDataUrl ? (
+                <img
+                  src={avatarDataUrl}
+                  alt={profile.displayName}
+                  className="w-7 h-7 rounded-full object-cover border border-indigo-500/50 shrink-0"
+                />
+              ) : (
+                <Settings className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" />
+              )}
               <span className="hidden sm:inline">Settings</span>
-              <span className="hidden lg:inline text-[var(--text-muted)] font-normal">·</span>
-              <span className="hidden lg:inline max-w-[100px] truncate text-[var(--text-secondary)]">
+              <span className="hidden xl:inline text-[var(--text-muted)] font-normal">·</span>
+              <span className="hidden xl:inline max-w-[100px] truncate text-[var(--text-secondary)]">
                 {profile.displayName}
               </span>
             </button>
@@ -164,4 +175,4 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
     </header>
   );
-};
+});
