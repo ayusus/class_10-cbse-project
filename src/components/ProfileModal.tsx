@@ -2,8 +2,11 @@ import {
   Calendar,
   Check,
   Clock,
+  Cloud,
+  CloudDownload,
   Download,
   HardDrive,
+  LogOut,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -13,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
+import { useFirebase } from "@/contexts/FirebaseContext";
 import {
   COLOR_THEMES,
   type AppSettings,
@@ -38,6 +42,8 @@ interface ProfileModalProps {
   onSaveSnapshotNow: () => Promise<void>;
   onRestoreCheckpoint: (checkpoint: DailyProgressCheckpoint) => Promise<void>;
   onBackupRestored: (profile: StudentProfile) => Promise<void>;
+  onCloudSyncNow?: () => Promise<boolean>;
+  onCloudRestoreNow?: () => Promise<void>;
   onNotify: (message: string) => void;
 }
 
@@ -68,8 +74,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onSaveSnapshotNow,
   onRestoreCheckpoint,
   onBackupRestored,
+  onCloudSyncNow,
+  onCloudRestoreNow,
   onNotify,
 }) => {
+  const {
+    user: firebaseUser,
+    signingIn,
+    syncing: cloudSyncing,
+    lastCloudSyncAt,
+    authError,
+    cloudSyncError,
+    signInWithGoogle,
+    signOutGoogle,
+  } = useFirebase();
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
 
   // Profile fields
@@ -679,6 +697,89 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           {/* =============================================================== */}
           {activeTab === "backup" && (
             <div className="space-y-5">
+              {/* Google (Gmail) Cloud Sync Card */}
+              <div className="p-4 rounded-xl bg-indigo-500/8 border border-indigo-500/35 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-[16px] font-bold text-[var(--text-primary)] flex items-center gap-2">
+                      <Cloud className="w-4 h-4 text-indigo-500 shrink-0" />
+                      <span>Google (Gmail) Cloud Sync &amp; Leaderboard</span>
+                    </div>
+                    <p className="text-[13px] text-[var(--text-secondary)]">
+                      {firebaseUser
+                        ? `Connected as ${firebaseUser.email} · Last cloud sync: ${formatSavedTime(lastCloudSyncAt)}`
+                        : "Connect your Gmail account to back up progress across devices and appear on the student leaderboard."}
+                    </p>
+                  </div>
+
+                  {!firebaseUser ? (
+                    <button
+                      type="button"
+                      disabled={signingIn}
+                      onClick={() => {
+                        void (async () => {
+                          const signed = await signInWithGoogle();
+                          if (signed) {
+                            onNotify(`Connected as ${signed.displayName || signed.email}.`);
+                            if (onCloudSyncNow) await onCloudSyncNow();
+                          }
+                        })();
+                      }}
+                      className="min-h-[42px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-[14px] font-semibold whitespace-nowrap shrink-0 flex items-center gap-2"
+                    >
+                      <Cloud className="w-4 h-4" />
+                      <span>{signingIn ? "Connecting..." : "Connect Gmail"}</span>
+                    </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onCloudSyncNow && (
+                        <button
+                          type="button"
+                          disabled={cloudSyncing}
+                          onClick={() => {
+                            void (async () => {
+                              const ok = await onCloudSyncNow();
+                              if (ok) onNotify("Progress synced to Google Cloud.");
+                            })();
+                          }}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-[13px] font-semibold flex items-center gap-1.5"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? "animate-spin" : ""}`} />
+                          <span>{cloudSyncing ? "Syncing..." : "Sync Now"}</span>
+                        </button>
+                      )}
+                      {onCloudRestoreNow && (
+                        <button
+                          type="button"
+                          onClick={() => void onCloudRestoreNow()}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[13px] font-semibold flex items-center gap-1.5"
+                        >
+                          <CloudDownload className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Restore</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void (async () => {
+                            await signOutGoogle();
+                            onNotify("Disconnected Google Cloud Sync.");
+                          })();
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-secondary)] text-[13px] font-semibold flex items-center gap-1.5"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {(authError || cloudSyncError) && (
+                  <div className="text-[13px] text-red-500">{authError || cloudSyncError}</div>
+                )}
+              </div>
+
               <div className="p-4 rounded-xl bg-emerald-500/8 border border-emerald-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="text-[16px] font-bold text-[var(--text-primary)]">

@@ -1,0 +1,247 @@
+{
+  "entities": {
+    "UserCloudProfile": {
+      "title": "UserCloudProfile",
+      "description": "Private cloud-synced CBSE Class 10 student profile and summary metrics stored per Firebase Auth user. Strictly owner-only read/write.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Student display name."
+        },
+        "mathLevel": {
+          "type": "string",
+          "enum": ["Standard", "Basic"],
+          "description": "Selected CBSE Class 10 Mathematics level."
+        },
+        "secondLanguage": {
+          "type": "string",
+          "enum": ["french", "hindi-a", "hindi-b", "sanskrit"],
+          "description": "Selected second language subject."
+        },
+        "targetPercentage": {
+          "type": "number",
+          "description": "Target board aggregate percentage (40 to 100)."
+        },
+        "dailyGoalHours": {
+          "type": "number",
+          "description": "Daily target study hours (0.5 to 16)."
+        },
+        "firstExamDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+          "description": "ISO date string for first board exam."
+        },
+        "chaptersCompleted": {
+          "type": "number",
+          "description": "Number of completed syllabus chapters (0 to 200)."
+        },
+        "papersSolved": {
+          "type": "number",
+          "description": "Number of solved papers (0 to 500)."
+        },
+        "questionsSolved": {
+          "type": "number",
+          "description": "Total solved practice questions (0 to 50000)."
+        },
+        "minutesLogged": {
+          "type": "number",
+          "description": "Total focused study minutes logged (0 to 100000)."
+        },
+        "accuracyPct": {
+          "type": "number",
+          "description": "Overall practice accuracy percentage (0 to 100)."
+        },
+        "readinessScore": {
+          "type": "number",
+          "description": "Computed board readiness points (0 to 10000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp set at creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every write."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "mathLevel",
+        "secondLanguage",
+        "targetPercentage",
+        "dailyGoalHours",
+        "firstExamDate",
+        "chaptersCompleted",
+        "papersSolved",
+        "questionsSolved",
+        "minutesLogged",
+        "accuracyPct",
+        "readinessScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProgressSnapshot": {
+      "title": "UserProgressSnapshot",
+      "description": "Private native-map snapshot of a student's completed chapters, confidence levels, solved paper IDs, and subject targets for cross-device sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching parent userId."
+        },
+        "subjectTargets": {
+          "type": "object",
+          "description": "Bounded map (<= 10 keys) of subjectId to target percentage."
+        },
+        "completedChapters": {
+          "type": "object",
+          "description": "Bounded map (<= 150 keys) of chapterId to boolean completed flag."
+        },
+        "chapterConfidence": {
+          "type": "object",
+          "description": "Bounded map (<= 150 keys) of chapterId to confidence string."
+        },
+        "solvedPapers": {
+          "type": "object",
+          "description": "Bounded map (<= 250 keys) of paperId to status string."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every snapshot save."
+        }
+      },
+      "required": [
+        "ownerId",
+        "subjectTargets",
+        "completedChapters",
+        "chapterConfidence",
+        "solvedPapers",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public-to-signed-in-users ranking summary containing zero PII (no email, phone, or address). Written strictly by the entry owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Public student name shown on leaderboard."
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Optional https profile avatar URL from Google Sign-In (empty string if absent)."
+        },
+        "mathLevel": {
+          "type": "string",
+          "enum": ["Standard", "Basic"],
+          "description": "Selected Mathematics level."
+        },
+        "secondLanguage": {
+          "type": "string",
+          "enum": ["french", "hindi-a", "hindi-b", "sanskrit"],
+          "description": "Selected second language."
+        },
+        "readinessScore": {
+          "type": "number",
+          "description": "Composite board readiness score (0 to 10000)."
+        },
+        "chaptersCompleted": {
+          "type": "number",
+          "description": "Completed chapters count (0 to 200)."
+        },
+        "chaptersTotal": {
+          "type": "number",
+          "description": "Total active chapters count (0 to 200)."
+        },
+        "papersSolved": {
+          "type": "number",
+          "description": "Solved papers count (0 to 500)."
+        },
+        "questionsSolved": {
+          "type": "number",
+          "description": "Solved practice questions count (0 to 50000)."
+        },
+        "minutesLogged": {
+          "type": "number",
+          "description": "Focused study minutes logged (0 to 100000)."
+        },
+        "accuracyPct": {
+          "type": "number",
+          "description": "Practice accuracy percentage (0 to 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp set when joining leaderboard."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated when syncing progress."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "mathLevel",
+        "secondLanguage",
+        "readinessScore",
+        "chaptersCompleted",
+        "chaptersTotal",
+        "papersSolved",
+        "questionsSolved",
+        "minutesLogged",
+        "accuracyPct",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserCloudProfile" },
+      "description": "Private per-user profile and summary stats. Owner-only read/write."
+    },
+    "/users/{userId}/progress/{snapshotId}": {
+      "schema": { "$ref": "#/entities/UserProgressSnapshot" },
+      "description": "Private native-map progress snapshots for cross-device restore. Requires existing parent /users/{userId}."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Zero-PII leaderboard ranking entries readable by verified signed-in students (bounded list limit <= 100) and writable only by the owner."
+    }
+  }
+}

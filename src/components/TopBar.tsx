@@ -1,4 +1,4 @@
-import { BookOpen, Palette, Settings } from "lucide-react";
+import { BookOpen, Cloud, Palette, Settings, Trophy } from "lucide-react";
 import React from "react";
 import { getThemeOption, type ThemeId } from "@/data/themes";
 import type { MainTab, StudentProfile } from "@/types";
@@ -11,6 +11,8 @@ interface TopBarProps {
   onOpenThemes: () => void;
   onOpenSettings: () => void;
   missedCount: number;
+  cloudConnected?: boolean;
+  onOpenCloud?: () => void;
 }
 
 const TABS: Array<{ id: MainTab; label: string }> = [
@@ -19,6 +21,7 @@ const TABS: Array<{ id: MainTab; label: string }> = [
   { id: "practice", label: "Practice" },
   { id: "archive", label: "PYQs & Papers" },
   { id: "vault", label: "Material" },
+  { id: "leaderboard", label: "Leaderboard" },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -29,6 +32,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenThemes,
   onOpenSettings,
   missedCount,
+  cloudConnected = false,
+  onOpenCloud,
 }) => {
   const activeTheme = getThemeOption(themeId);
 
@@ -64,12 +69,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectTab(tab.id)}
-                  className={`min-h-[44px] px-4 rounded-xl text-[15px] font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+                  className={`min-h-[44px] px-3.5 rounded-xl text-[15px] font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                     isActive
                       ? "bg-indigo-600 text-white shadow-sm"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                   }`}
                 >
+                  {tab.id === "leaderboard" && (
+                    <Trophy className="w-4 h-4 shrink-0" />
+                  )}
                   <span>{tab.label}</span>
                   {tab.id === "practice" && missedCount > 0 && (
                     <span
@@ -85,8 +93,27 @@ export const TopBar: React.FC<TopBarProps> = ({
             })}
           </nav>
 
-          {/* Zone 3: Quick Theme Switcher & Settings Menu */}
+          {/* Zone 3: Quick Cloud Sync, Theme Switcher & Settings Menu */}
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenCloud && (
+              <button
+                type="button"
+                onClick={onOpenCloud}
+                title={cloudConnected ? "Google Cloud Sync active" : "Connect Google (Gmail) for sync & leaderboard"}
+                aria-label={cloudConnected ? "Google Cloud Sync connected" : "Sign in with Google"}
+                className={`min-h-[44px] px-3 rounded-xl border text-[14px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  cloudConnected
+                    ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
+                    : "bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Cloud className="w-4 h-4 shrink-0" />
+                <span className="hidden 2xl:inline">
+                  {cloudConnected ? "Synced" : "Sign in"}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenThemes}

@@ -2,7 +2,7 @@ export type MathLevel = "Standard" | "Basic";
 export type SecondLanguageId = "french" | "hindi-a" | "hindi-b" | "sanskrit";
 export type ConfidenceDb = "Weak" | "Shaky" | "Confident";
 export type ConfidenceUi = "Weak" | "Okay" | "Strong";
-export type MainTab = "today" | "syllabus" | "practice" | "archive" | "vault";
+export type MainTab = "today" | "syllabus" | "practice" | "archive" | "vault" | "leaderboard";
 
 export const QUESTION_TYPES = [
   "MCQ",

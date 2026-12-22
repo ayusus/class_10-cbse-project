@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArchiveView } from "@/components/ArchiveView";
+import { LeaderboardView } from "@/components/LeaderboardView";
 import { Onboarding } from "@/components/Onboarding";
 import { PracticeView } from "@/components/PracticeView";
 import { ProfileModal, type SettingsTabId } from "@/components/ProfileModal";
@@ -9,6 +10,7 @@ import { TodayView } from "@/components/TodayView";
 import { TopBar } from "@/components/TopBar";
 import { TutorDrawer } from "@/components/TutorDrawer";
 import { VaultView } from "@/components/VaultView";
+import { useFirebase } from "@/contexts/FirebaseContext";
 import {
   applySettingsToDocument,
   getThemeOption,
@@ -114,6 +116,12 @@ function normalizeProfile(p: StudentProfile): StudentProfile {
 }
 
 export const App: React.FC = () => {
+  const {
+    authReady,
+    user: firebaseUser,
+    syncProgressToCloud,
+    restoreProgressFromCloud,
+  } = useFirebase();
   const [booting, setBooting] = useState(true);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [activeTab, setActiveTab] = useState<MainTab>("today");
@@ -377,6 +385,103 @@ export const App: React.FC = () => {
     if (chapters.length > 0) return chapters;
     return synthesizeChaptersFromCatalog(catalogData, profile?.secondLanguage ?? "french");
   }, [chapters, catalogData, profile?.secondLanguage]);
+
+  const handleSyncCloudNow = useCallback(
+    async (force = true): Promise<boolean> => {
+      if (!authReady || !firebaseUser || !profileRef.current) return false;
+      const attempts = overview?.questions.attempts ?? 0;
+      const correct = overview?.questions.correct ?? 0;
+      const accuracyPct = attempts > 0 ? Math.round((correct / attempts) * 100) : 0;
+      return syncProgressToCloud(
+        {
+          profile: profileRef.current,
+          chapters: effectiveChapters,
+          papers,
+          questionsSolved: overview?.questions.solved ?? 0,
+          minutesLogged: overview?.minutesThisWeek ?? 0,
+          accuracyPct,
+        },
+        { force },
+      );
+    },
+    [authReady, firebaseUser, effectiveChapters, papers, overview, syncProgressToCloud],
+  );
+
+  // Debounced automatic cloud progress sync when signed in with Google (skips no-op writes)
+  const cloudSyncFingerprint = useMemo(() => {
+    if (!profile) return "";
+    const chDone = effectiveChapters.filter((c) => c.completed).length;
+    const pDone = papers.filter((p) => p.status === "Solved" || p.status === "Done").length;
+    return [
+      profile.displayName,
+      profile.mathLevel,
+      profile.secondLanguage,
+      profile.targetPercentage,
+      profile.dailyGoalHours,
+      profile.firstExamDate ?? "",
+      chDone,
+      pDone,
+      overview?.questions.solved ?? 0,
+      overview?.minutesThisWeek ?? 0,
+      overview?.questions.correct ?? 0,
+      overview?.questions.attempts ?? 0,
+    ].join("|");
+  }, [profile, effectiveChapters, papers, overview]);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !profile || !cloudSyncFingerprint) return;
+    const timer = window.setTimeout(() => {
+      void handleSyncCloudNow(false);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [authReady, firebaseUser, profile, cloudSyncFingerprint, handleSyncCloudNow]);
+
+  const handleRestoreFromCloud = useCallback(async () => {
+    try {
+      const restored = await restoreProgressFromCloud();
+      if (!restored) {
+        showToast("No cloud backup found yet. Click Sync & Refresh to save your current progress.");
+        return;
+      }
+
+      if (Object.keys(restored.profilePatch).length > 0 || Object.keys(restored.subjectTargets).length > 0) {
+        const updated = normalizeProfile(
+          await api.updateProfile({
+            ...restored.profilePatch,
+            ...(Object.keys(restored.subjectTargets).length > 0
+              ? { subjectTargets: restored.subjectTargets }
+              : {}),
+          }),
+        );
+        setProfile(updated);
+        profileRef.current = updated;
+      }
+
+      const chapterIdsToUpdate = new Set([
+        ...Object.keys(restored.completedChapters),
+        ...Object.keys(restored.chapterConfidence),
+      ]);
+      const chapterUpdates = Array.from(chapterIdsToUpdate).map((chapterId) => {
+        const patch: { completed?: boolean; confidence?: ConfidenceDb } = {};
+        if (restored.completedChapters[chapterId]) patch.completed = true;
+        if (restored.chapterConfidence[chapterId]) patch.confidence = restored.chapterConfidence[chapterId];
+        return api.updateChapterProgress(chapterId, patch);
+      });
+
+      const paperUpdates = Object.entries(restored.solvedPapers).map(([paperId, status]) => {
+        const validStatus = (
+          status === "Read" || status === "Solved" || status === "Done" ? status : "Not Started"
+        ) as PaperStatus;
+        return api.updatePaperStatus(paperId, validStatus);
+      });
+
+      await Promise.allSettled([...chapterUpdates, ...paperUpdates]);
+      await loadWorkspaceData(true);
+      showToast("Cloud progress restored from your Google account.");
+    } catch {
+      showToast("Could not restore cloud progress right now.");
+    }
+  }, [restoreProgressFromCloud, loadWorkspaceData, showToast]);
 
   const missedCount = useMemo(
     () => questions.filter((q) => q.status === "Mistake").length,
@@ -737,6 +842,8 @@ export const App: React.FC = () => {
         onOpenThemes={() => openSettingsAt("appearance")}
         onOpenSettings={() => openSettingsAt("profile")}
         missedCount={missedCount}
+        cloudConnected={Boolean(firebaseUser)}
+        onOpenCloud={() => setActiveTab("leaderboard")}
       />
 
       {/* Two-Column Shell: Persistent Customizable Study Timer + Main Content */}
@@ -821,6 +928,18 @@ export const App: React.FC = () => {
               onAskTutor={handleAskTutor}
             />
           )}
+
+          {activeTab === "leaderboard" && (
+            <LeaderboardView
+              profile={profile}
+              overview={overview}
+              chapters={effectiveChapters}
+              papers={papers}
+              onSyncNow={() => handleSyncCloudNow(true)}
+              onRestoreFromCloud={handleRestoreFromCloud}
+              onNotify={showToast}
+            />
+          )}
         </main>
       </div>
 
@@ -845,6 +964,8 @@ export const App: React.FC = () => {
             profileRef.current = normalized;
             await loadWorkspaceData(true);
           }}
+          onCloudSyncNow={() => handleSyncCloudNow(true)}
+          onCloudRestoreNow={handleRestoreFromCloud}
           onNotify={showToast}
         />
       )}
